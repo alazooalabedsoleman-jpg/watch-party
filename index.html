@@ -54,20 +54,46 @@ video{width:100%;height:100%;object-fit:contain}
 #note{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9;width:max-content;max-width:90%;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:8px 16px}
 #ask{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:10;width:min(92%,380px);background:var(--card);border:2px solid var(--moon);border-radius:16px;padding:12px;display:flex;gap:8px;align-items:center}
 #ask span{flex:1}
+.err{color:#ff8a8a;margin:0;font-size:.9rem}
+input.bad{border-color:#ff8a8a}
+input.bad::placeholder{color:#ff8a8a}
+.screen>*{flex-shrink:0}
 </style>
 </head>
 <body>
 <section id="login" class="screen" hidden>
   <div class="moon"></div><h1>شاهد مع قمر</h1>
   <input id="email" type="email" placeholder="الإيميل">
-  <input id="pass" type="password" placeholder="كلمة السر (6 أحرف على الأقل)">
+  <input id="pass" type="password" placeholder="كلمة السر">
+  <p class="err" id="loginerr"></p>
   <button class="main" id="signin">تسجيل الدخول</button>
   <button id="signup">إنشاء حساب</button>
   <button id="forgot">نسيت كلمة السر</button>
 </section>
+<section id="register" class="screen" hidden>
+  <h1>حساب جديد</h1>
+  <img class="avatar" id="rpreview" src="icon-192.png" alt="">
+  <label for="rphoto">📷 اختار صورة (اختياري)</label><input id="rphoto" type="file" accept="image/*" hidden>
+  <input id="rname" placeholder="الاسم الأول" maxlength="30">
+  <input id="ruser" dir="ltr" placeholder="username" maxlength="20" autocapitalize="none">
+  <input id="remail" type="email" placeholder="الإيميل">
+  <input id="rpass" type="password" placeholder="كلمة السر (6 أحرف على الأقل)" autocomplete="new-password">
+  <input id="rpass2" type="password" placeholder="تأكيد كلمة السر" autocomplete="new-password">
+  <p class="err" id="regerr"></p>
+  <button class="main" id="register_go">إنشاء الحساب</button>
+  <button class="tologin">رجوع</button>
+</section>
+<section id="reset" class="screen" hidden>
+  <h1>نسيت كلمة السر</h1>
+  <input id="femail" type="email" placeholder="الإيميل">
+  <p class="err" id="reseterr"></p>
+  <button class="main" id="sendreset">ابعت الرابط</button>
+  <button class="tologin">رجوع</button>
+</section>
 <section id="verify" class="screen" hidden>
   <h1>أكّد إيميلك</h1>
-  <p>بعتنالك رابط على الإيميل. اضغط عليه وارجع لهون (شوف البريد المزعج كمان).</p>
+  <p>بعتنالك رابط تأكيد على إيميلك. اضغط عليه وارجع لهون.</p>
+  <p><b>⚠️ إذا ما لقيته، شوف مجلد البريد المزعج (Spam).</b></p>
   <button class="main" id="verified">أكدت، تابع</button>
   <button id="resend">ابعت الرابط مرة تانية</button>
   <button class="logout">خروج</button>
@@ -178,7 +204,7 @@ const peers = {};
 $('code').value = new URLSearchParams(location.search).get('r') || '';
 
 let profile = null, photo = '';
-const screens = ['login', 'verify', 'profile', 'main', 'watch', 'comm', 'chatpage', 'home'];
+const screens = ['login', 'register', 'reset', 'verify', 'profile', 'main', 'watch', 'comm', 'chatpage', 'home'];
 const show = id => screens.forEach(x => $(x).hidden = x !== id);
 const AVATAR = 'icon-192.png';
 
@@ -191,7 +217,21 @@ async function route() {
     const snap = await db.doc('users/' + uid).get();
     profile = snap.data() || null;
   } catch (e) { return fail(e); }
-  if (!profile) return editProfile();
+  if (!profile) {
+    let pending = null;
+    try { pending = JSON.parse(localStorage.getItem('pending:' + u.email)); } catch (e) {}
+    if (!pending) return editProfile();
+    try {
+      await saveProfile(pending.name, pending.username, pending.photo);
+      localStorage.removeItem('pending:' + u.email);
+      return route();
+    } catch (e) {
+      editProfile();
+      $('name').value = pending.name;
+      photo = pending.photo; $('preview').src = photo || AVATAR;
+      return alert(e.message);
+    }
+  }
   myName = profile.name;
   startSocial();
   $('me').textContent = profile.name + ' (@' + profile.username + ')';
@@ -202,21 +242,80 @@ async function route() {
     $('join').click();
   }
 }
-auth.onAuthStateChanged(() => { if (!ref) route(); });
+let signingUp = false;
+auth.onAuthStateChanged(() => { if (!ref && !signingUp) route(); });
 auth.languageCode = 'ar';
 
-const creds = () => [$('email').value.trim(), $('pass').value];
-$('signin').onclick = () => auth.signInWithEmailAndPassword(...creds()).catch(fail);
-$('signup').onclick = async () => {
-  try {
-    const c = await auth.createUserWithEmailAndPassword(...creds());
-    await c.user.sendEmailVerification();
-  } catch (e) { fail(e); }
+const hints = {};
+function need(id, message) {
+  const el = $(id);
+  if (el.value.trim()) return true;
+  if (!(id in hints)) hints[id] = el.placeholder;
+  el.value = ''; el.placeholder = message; el.classList.add('bad');
+  return false;
+}
+document.querySelectorAll('#login input, #register input, #reset input').forEach(el => el.addEventListener('input', () => {
+  el.classList.remove('bad');
+  if (el.id in hints) el.placeholder = hints[el.id];
+  $('loginerr').textContent = $('regerr').textContent = $('reseterr').textContent = '';
+}));
+function authMessage(e) {
+  if (e.code === 'auth/email-already-in-use') return 'هالإيميل مسجل من قبل';
+  if (e.code === 'auth/invalid-email') return 'الإيميل مكتوب غلط';
+  if (e.code === 'auth/weak-password') return 'كلمة السر ضعيفة';
+  if (e.code === 'auth/too-many-requests') return 'محاولات كتيرة، استنى شوي';
+  if (e.code === 'auth/network-request-failed') return 'ما في اتصال بالإنترنت';
+  return e.message;
+}
+$('signin').onclick = async () => {
+  $('loginerr').textContent = '';
+  const okMail = need('email', 'يرجى إدخال الإيميل'), okPass = need('pass', 'يرجى إدخال كلمة السر');
+  if (!okMail || !okPass) return;
+  try { await auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value); }
+  catch (e) {
+    const wrong = ['auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/user-not-found', 'auth/wrong-password', 'auth/invalid-email'];
+    $('loginerr').textContent = wrong.includes(e.code) ? 'الإيميل أو كلمة المرور غير صحيحة' : authMessage(e);
+  }
 };
-$('forgot').onclick = () => {
-  const mail = $('email').value.trim();
-  if (!mail) return alert('اكتب إيميلك أولاً');
-  auth.sendPasswordResetEmail(mail).then(() => alert('إذا الإيميل مسجل، بيوصلك رابط'), fail);
+$('signup').onclick = () => show('register');
+$('forgot').onclick = () => { $('femail').value = $('email').value; show('reset'); };
+document.querySelectorAll('.tologin').forEach(b => b.onclick = () => show('login'));
+
+let regPhoto = '';
+$('rphoto').onchange = () => shrink($('rphoto').files[0], data => { regPhoto = data; $('rpreview').src = data; });
+$('register_go').onclick = async () => {
+  const error = text => $('regerr').textContent = text;
+  error('');
+  const filled = [
+    need('rname', 'يرجى إدخال الاسم الأول'), need('ruser', 'يرجى إدخال اسم المستخدم'),
+    need('remail', 'يرجى إدخال الإيميل'), need('rpass', 'يرجى إدخال كلمة السر'),
+    need('rpass2', 'يرجى تأكيد كلمة السر')];
+  if (filled.includes(false)) return;
+  const name = $('rname').value.trim(), username = $('ruser').value.trim().toLowerCase(), pass = $('rpass').value;
+  if (!/^[a-z0-9_]{3,20}$/.test(username)) return error('اسم المستخدم: 3 أحرف على الأقل، إنكليزي وأرقام و _');
+  if (pass.length < 6) return error('كلمة السر لازم 6 أحرف على الأقل');
+  if (pass !== $('rpass2').value) return error('كلمتا السر غير متطابقتين');
+  signingUp = true; $('register_go').disabled = true;
+  try {
+    const c = await auth.createUserWithEmailAndPassword($('remail').value.trim(), pass);
+    if ((await db.doc('usernames/' + username).get()).exists) {
+      await c.user.delete();
+      error('اسم المستخدم محجوز، اختار غيره');
+    } else {
+      try { localStorage.setItem('pending:' + c.user.email, JSON.stringify({name, username, photo: regPhoto})); } catch (e) {}
+      await c.user.sendEmailVerification();
+    }
+  } catch (e) { error(authMessage(e)); }
+  signingUp = false; $('register_go').disabled = false;
+  if (auth.currentUser) route();
+};
+$('sendreset').onclick = async () => {
+  $('reseterr').textContent = '';
+  if (!need('femail', 'يرجى إدخال الإيميل')) return;
+  try {
+    await auth.sendPasswordResetEmail($('femail').value.trim());
+    $('reseterr').textContent = '✅ إذا الإيميل مسجل، بيوصلك رابط. شوف مجلد Spam كمان.';
+  } catch (e) { $('reseterr').textContent = authMessage(e); }
 };
 $('resend').onclick = () => auth.currentUser.sendEmailVerification().then(() => alert('انبعت'), fail);
 $('verified').onclick = async () => {
@@ -408,31 +507,33 @@ function editProfile() {
   show('profile');
 }
 $('edit').onclick = editProfile;
-$('photo').onchange = () => {
+function shrink(file, done) {
+  if (!file) return;
   const img = new Image();
   img.onload = () => {
     const c = document.createElement('canvas'), m = Math.min(img.width, img.height);
     c.width = c.height = 128;
     c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 128, 128);
-    photo = c.toDataURL('image/jpeg', 0.8);
-    $('preview').src = photo;
+    done(c.toDataURL('image/jpeg', 0.8));
   };
-  img.src = URL.createObjectURL($('photo').files[0]);
-};
+  img.src = URL.createObjectURL(file);
+}
+$('photo').onchange = () => shrink($('photo').files[0], data => { photo = data; $('preview').src = data; });
+async function saveProfile(name, username, picture) {
+  const taken = await db.doc('usernames/' + username).get();
+  if (taken.exists && taken.data().uid !== uid) throw new Error('اسم المستخدم محجوز، اختار غيره');
+  const batch = db.batch();
+  if (!taken.exists) batch.set(db.doc('usernames/' + username), {uid});
+  if (profile && profile.username !== username) batch.delete(db.doc('usernames/' + profile.username));
+  batch.set(db.doc('users/' + uid), {name, username, photo: picture});
+  await batch.commit();
+}
 $('save').onclick = async () => {
   const name = $('name').value.trim(), username = $('username').value.trim().toLowerCase();
   if (!name || !/^[a-z0-9_]{3,20}$/.test(username))
     return alert('اكتب اسمك، واسم مستخدم من 3 أحرف على الأقل (إنكليزي وأرقام و _)');
-  try {
-    const taken = await db.doc('usernames/' + username).get();
-    if (taken.exists && taken.data().uid !== uid) return alert('اسم المستخدم محجوز');
-    const batch = db.batch();
-    if (!taken.exists) batch.set(db.doc('usernames/' + username), {uid});
-    if (profile && profile.username !== username) batch.delete(db.doc('usernames/' + profile.username));
-    batch.set(db.doc('users/' + uid), {name, username, photo});
-    await batch.commit();
-    route();
-  } catch (e) { fail(e); }
+  try { await saveProfile(name, username, photo); route(); }
+  catch (e) { fail(e); }
 };
 $('goWatch').onclick = () => show('watch');
 $('goComm').onclick = () => show('comm');
