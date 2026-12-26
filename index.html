@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>سهرة سوا</title>
+<style>
+:root{--bg:#1d1530;--panel:#2b2145;--text:#f6f1ff;--accent:#ffc857}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+section{padding:12px;display:flex;flex-direction:column;gap:10px}
+[hidden]{display:none!important}
+input,button{font:inherit;border:0;border-radius:10px;padding:12px}
+input{background:var(--panel);color:var(--text);min-width:0}
+button{background:var(--accent);color:var(--bg);font-weight:700}
+#room{flex:1;min-height:0;padding:0;gap:6px}
+#screen{aspect-ratio:16/9;width:100%;background:#000;position:relative;overflow:hidden}
+#screen iframe{width:100%;height:100%}
+.row{display:flex;gap:6px;padding:0 8px}
+.row input{flex:1}
+#chat{flex:1;overflow:auto;padding:0 12px}
+#chat p{margin:6px 0;overflow-wrap:anywhere}
+#chat b{color:var(--accent)}
+.fly{position:absolute;bottom:0;font-size:2.4rem;pointer-events:none;animation:up 2.5s forwards}
+@keyframes up{to{transform:translateY(-200px);opacity:0}}
+</style>
+</head>
+<body>
+<section id="login">
+  <h1>سهرة سوا 🎬</h1>
+  <input id="name" placeholder="اسمك">
+  <input id="email" type="email" placeholder="الإيميل">
+  <input id="pass" type="password" placeholder="كلمة السر (6 أحرف على الأقل)">
+  <button id="signin">دخول</button>
+  <button id="signup">حساب جديد</button>
+</section>
+
+<section id="lobby" hidden>
+  <button id="create">اعمل غرفة جديدة</button>
+  <input id="code" placeholder="رمز الغرفة">
+  <button id="join">فوت عالغرفة</button>
+</section>
+
+<section id="room" hidden>
+  <div id="screen"><div id="player"></div></div>
+  <div class="row"><span id="label"></span><button id="sync">زامن</button></div>
+  <div class="row"><input id="link" placeholder="رابط يوتيوب"><button id="load">شغّل</button></div>
+  <div class="row" id="reacts"><button>❤️</button><button>😂</button><button>😮</button><button>😢</button><button>👏</button></div>
+  <div id="chat"></div>
+  <div class="row" style="padding-bottom:8px"><input id="msg" placeholder="اكتب رسالة"><button id="send">إرسال</button></div>
+</section>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+firebase.initializeApp({
+  apiKey: "AIzaSyCT6I0pLCNafbeC7aofyMSgqtaB-UVqJ8M",
+  authDomain: "watch-party-bf8c7.firebaseapp.com",
+  projectId: "watch-party-bf8c7",
+  storageBucket: "watch-party-bf8c7.firebasestorage.app",
+  messagingSenderId: "761913340071",
+  appId: "1:761913340071:web:4a5fc99760b3cc47a3ab82"
+});
+const auth = firebase.auth(), db = firebase.firestore();
+const $ = id => document.getElementById(id);
+const show = id => ['login','lobby','room'].forEach(s => $(s).hidden = s !== id);
+const fail = e => alert('صار خطأ: ' + e.message);
+let ref, player, ready = false, state = {}, quietUntil = 0;
+
+$('signin').onclick = () => auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value).catch(fail);
+$('signup').onclick = async () => {
+  try {
+    const c = await auth.createUserWithEmailAndPassword($('email').value.trim(), $('pass').value);
+    await c.user.updateProfile({displayName: $('name').value.trim() || 'صديق'});
+  } catch (e) { fail(e); }
+};
+auth.onAuthStateChanged(u => { if (u && !ref) show('lobby'); });
+
+$('create').onclick = async () => {
+  const code = Math.random().toString(36).slice(2, 10);
+  try { await db.doc('rooms/' + code).set({videoId: '', playing: false, time: 0, at: Date.now()}); enter(code); }
+  catch (e) { fail(e); }
+};
+$('join').onclick = async () => {
+  const code = $('code').value.trim().toLowerCase();
+  if (!code) return;
+  try {
+    if ((await db.doc('rooms/' + code).get()).exists) enter(code);
+    else alert('ما في غرفة بهالرمز');
+  } catch (e) { fail(e); }
+};
+
+function enter(code) {
+  ref = db.doc('rooms/' + code);
+  show('room');
+  $('label').textContent = 'رمز الغرفة: ' + code;
+  player = new YT.Player('player', {
+    playerVars: {playsinline: 1},
+    events: {
+      onReady: () => { ready = true; apply(); },
+      onStateChange: e => {
+        if (Date.now() < quietUntil || (e.data !== 1 && e.data !== 2)) return;
+        ref.update({playing: e.data === 1, time: player.getCurrentTime(), at: Date.now()}).catch(fail);
+      }
+    }
+  });
+  ref.onSnapshot(s => {
+    state = s.data();
+    if (!s.metadata.hasPendingWrites) apply();
+  }, fail);
+  let first = true;
+  ref.collection('m').orderBy('at').limitToLast(50).onSnapshot(s => {
+    s.docChanges().forEach(c => {
+      if (c.type !== 'added') return;
+      const m = c.doc.data();
+      if (m.react) { if (!first) fly(m.text); return; }
+      const p = document.createElement('p'), b = document.createElement('b');
+      b.textContent = m.name + ': ';
+      p.append(b, m.text);
+      $('chat').append(p);
+      $('chat').scrollTop = $('chat').scrollHeight;
+    });
+    first = false;
+  }, fail);
+}
+
+function apply() {
+  if (!ready || !state.videoId) return;
+  quietUntil = Date.now() + 1500;
+  const t = state.time + (state.playing ? (Date.now() - state.at) / 1000 : 0);
+  if (player.getVideoData().video_id !== state.videoId) {
+    player[state.playing ? 'loadVideoById' : 'cueVideoById'](state.videoId, t);
+    return;
+  }
+  if (Math.abs(player.getCurrentTime() - t) > 2) player.seekTo(t, true);
+  state.playing ? player.playVideo() : player.pauseVideo();
+}
+$('sync').onclick = apply;
+
+$('load').onclick = () => {
+  const m = $('link').value.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
+  if (!m) return alert('الرابط مو صحيح');
+  ref.update({videoId: m[1], playing: false, time: 0, at: Date.now()}).then(apply).catch(fail);
+  $('link').value = '';
+};
+
+const post = (text, react) => ref.collection('m').add({name: auth.currentUser.displayName || 'صديق', text, react, at: Date.now()}).catch(fail);
+$('send').onclick = () => {
+  const t = $('msg').value.trim();
+  if (t) post(t, false);
+  $('msg').value = '';
+};
+$('msg').onkeydown = e => { if (e.key === 'Enter') $('send').click(); };
+$('reacts').onclick = e => { if (e.target.tagName === 'BUTTON') post(e.target.textContent, true); };
+
+function fly(emoji) {
+  const s = document.createElement('span');
+  s.className = 'fly';
+  s.textContent = emoji;
+  s.style.left = Math.random() * 80 + '%';
+  $('screen').append(s);
+  setTimeout(() => s.remove(), 2500);
+}
+</script>
+</body>
+</html>
