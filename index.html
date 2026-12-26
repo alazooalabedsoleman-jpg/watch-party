@@ -52,6 +52,8 @@ video{width:100%;height:100%;object-fit:contain}
 #dm p{margin:0;background:var(--card);border-radius:14px;padding:6px 12px;max-width:80%;align-self:flex-end;overflow-wrap:anywhere}
 #dm p.mine{background:var(--moon);color:var(--bg);align-self:flex-start}
 #note{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9;width:max-content;max-width:90%;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:8px 16px}
+#ask{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:10;width:min(92%,380px);background:var(--card);border:2px solid var(--moon);border-radius:16px;padding:12px;display:flex;gap:8px;align-items:center}
+#ask span{flex:1}
 </style>
 </head>
 <body>
@@ -102,11 +104,12 @@ video{width:100%;height:100%;object-fit:contain}
   <button class="back">رجوع</button>
 </section>
 <section id="chatpage" hidden>
-  <div class="row"><b class="grow" id="peer"></b><button id="unfriend">حذف الصديق</button><button id="closechat">رجوع</button></div>
+  <div class="row"><b class="grow" id="peer"></b><button class="main" id="watchinvite">🎬 دعوة</button><button id="unfriend">حذف الصديق</button><button id="closechat">رجوع</button></div>
   <div id="dm"></div>
   <div class="row"><input id="dmtext" class="grow" placeholder="اكتب رسالة" maxlength="1000"><button class="main" id="dmsend">إرسال</button></div>
 </section>
 <div id="note" hidden></div>
+<div id="ask" hidden><span id="asktext"></span><button class="main" id="yes">قبول</button><button id="no">لا</button></div>
 
 <section id="home" class="screen" hidden>
   <h1 id="mode">المشاهدة</h1>
@@ -126,6 +129,8 @@ video{width:100%;height:100%;object-fit:contain}
     <button id="invite">انسخ رابط الدعوة</button>
     <button id="lock" hidden></button>
     <button id="cd" hidden>⏱ عد تنازلي</button>
+    <b id="invitetitle" hidden>دعوة أصدقاء</b>
+    <div id="invites"></div>
     <button id="leave">🚪 خروج من الغرفة</button>
     <b>المشاهدين</b>
     <div id="people"></div>
@@ -188,6 +193,10 @@ async function route() {
   $('me').textContent = profile.name + ' (@' + profile.username + ')';
   $('myphoto').src = profile.photo || AVATAR;
   show($('code').value ? 'home' : 'main');
+  if (new URLSearchParams(location.search).get('go')) {
+    history.replaceState(null, '', '?r=' + $('code').value);
+    $('join').click();
+  }
 }
 auth.onAuthStateChanged(() => { if (!ref) route(); });
 auth.languageCode = 'ar';
@@ -249,7 +258,12 @@ function startSocial() {
     for (const c of fresh) {
       const d = c.doc.data(), who = await getUser(otherOf(d));
       if (c.type === 'added' && d.status === 'pending' && d.from !== uid) note('👋 طلب صداقة من ' + who.name);
-      if (c.type === 'modified' && d.lastBy && d.lastBy !== uid && c.doc.id !== openId) note('💬 رسالة من ' + who.name);
+      if (c.type === 'modified' && d.lastBy && d.lastBy !== uid) {
+        const last = (await c.doc.ref.collection('m').orderBy('at', 'desc').limit(1).get()).docs[0];
+        const m = last ? last.data() : {};
+        if (m.invite && m.from !== uid) askJoin(who.name, m.invite);
+        else if (c.doc.id !== openId) note('💬 رسالة من ' + who.name);
+      }
       if (c.type === 'modified' && d.status === 'accepted' && d.from === uid && !d.lastBy) note('✅ ' + who.name + ' قبل طلبك');
       if (c.type === 'removed' && c.doc.id === openId) closeChat();
     }
@@ -306,6 +320,11 @@ function openChat(id, who) {
       const m = c.doc.data(), p = document.createElement('p');
       p.textContent = m.text;
       if (m.from === uid) p.className = 'mine';
+      else if (m.invite) {
+        const b = document.createElement('button');
+        b.textContent = '🍿 انضم'; b.onclick = () => joinRoom(m.invite);
+        p.append(' ', b);
+      }
       $('dm').append(p);
     });
     $('dm').scrollTop = $('dm').scrollHeight;
@@ -333,6 +352,49 @@ $('dmsend').onclick = async () => {
   } catch (e) { fail(e); }
 };
 $('dmtext').onkeydown = e => { if (e.key === 'Enter') $('dmsend').click(); };
+
+const roomCode = c => /^[a-z0-9]{1,12}$/.test(c);
+function joinRoom(code) {
+  if (roomCode(code)) location.href = location.pathname + '?r=' + code + '&go=1';
+}
+function askJoin(name, code) {
+  if (!roomCode(code) || (ref && ref.id === code)) return;
+  $('asktext').textContent = '🎬 ' + name + ' عزمك على فيلم';
+  $('ask').hidden = false;
+  $('yes').onclick = () => joinRoom(code);
+}
+$('no').onclick = () => $('ask').hidden = true;
+async function sendInvite(pair, code) {
+  await db.collection('friends/' + pair + '/m').add({from: uid, text: '🎬 دعوة لمشاهدة فيلم', invite: code, at: Date.now()});
+  await db.doc('friends/' + pair).update({lastBy: uid, lastAt: Date.now()});
+}
+$('watchinvite').onclick = async () => {
+  const pair = openId;
+  if (!pair) return;
+  $('watchinvite').disabled = true;
+  try {
+    const code = await makeRoom();
+    await sendInvite(pair, code);
+    closeChat();
+    await enter(code);
+    note('انبعتت الدعوة');
+  } catch (e) { fail(e); }
+  $('watchinvite').disabled = false;
+};
+async function drawInvites() {
+  $('invitetitle').hidden = !host;
+  $('invites').textContent = '';
+  if (!host) return;
+  const friends = links.filter(l => l.data().status === 'accepted');
+  const users = await Promise.all(friends.map(l => getUser(otherOf(l.data()))));
+  $('invites').textContent = friends.length ? '' : 'ما عندك أصدقاء لسا';
+  friends.forEach((l, i) => card($('invites'), users[i], ['دعوة', async e => {
+    const button = e.target;
+    button.disabled = true;
+    try { await sendInvite(l.id, ref.id); button.textContent = 'انبعتت ✓'; }
+    catch (err) { button.disabled = false; fail(err); }
+  }]));
+}
 
 function editProfile() {
   photo = profile ? profile.photo : '';
@@ -373,11 +435,15 @@ $('goComm').onclick = () => show('comm');
 document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { $('mode').textContent = b.dataset.mode; show('home'); });
 document.querySelectorAll('.back').forEach(b => b.onclick = () => { $('code').value = ''; show('main'); });
 
+async function makeRoom() {
+  const code = Math.random().toString(36).slice(2, 10);
+  await db.doc('rooms/' + code).set({host: uid, hostName: myName, time: 0, dur: 0, playing: false, at: Date.now()});
+  return code;
+}
 $('create').onclick = async () => {
   try {
-    const code = Math.random().toString(36).slice(2, 10);
-    await db.doc('rooms/' + code).set({host: uid, hostName: myName, time: 0, dur: 0, playing: false, at: Date.now()});
-    await enter(code);
+    await enter(await makeRoom());
+    $('open').click();
   } catch (e) { fail(e); }
 };
 $('join').onclick = async () => {
@@ -395,7 +461,7 @@ async function enter(code) {
   if (!snap.exists || !snap.data().host) throw new Error('ما في غرفة بهالرمز');
   host = snap.data().host === uid;
   history.replaceState(null, '', '?r=' + code);
-  $('home').hidden = true; $('room').hidden = false;
+  show(''); $('room').hidden = false;
   $('label').textContent = (host ? '👑 ' : '🌙 ') + myName;
   $('roomcode').textContent = code;
   $('pick').hidden = $('change').hidden = $('lock').hidden = $('cd').hidden = !host; $('sound').hidden = host;
@@ -555,7 +621,7 @@ async function copy(text) {
 }
 $('invite').onclick = () => copy(location.href);
 $('copycode').onclick = () => copy($('roomcode').textContent);
-$('open').onclick = () => $('menu').hidden = false;
+$('open').onclick = () => { $('menu').hidden = false; drawInvites(); };
 $('close').onclick = () => $('menu').hidden = true;
 
 let toastTimer, list = [];
