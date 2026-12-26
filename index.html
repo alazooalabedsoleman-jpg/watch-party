@@ -30,6 +30,12 @@ video{width:100%;height:100%;object-fit:contain}
 #chat b{color:var(--moon)}
 .fly{position:absolute;bottom:40px;font-size:2.4rem;animation:up 2.5s forwards;pointer-events:none}
 @keyframes up{to{transform:translateY(-150px);opacity:0}}
+#stage{touch-action:manipulation;user-select:none}
+#menu{position:fixed;top:0;bottom:0;right:0;width:min(85%,340px);background:var(--card);padding:16px;display:flex;flex-direction:column;gap:12px;overflow:auto;z-index:5;box-shadow:-8px 0 24px #000a}
+.person{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);padding:6px 0}
+.person span{flex:1;overflow-wrap:anywhere}
+#pick{position:absolute;align-self:center;z-index:2;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:12px 18px}
+#toast{position:absolute;top:10px;align-self:center;z-index:3;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:8px 16px}
 </style>
 </head>
 <body>
@@ -43,17 +49,27 @@ video{width:100%;height:100%;object-fit:contain}
 </section>
 
 <section id="room" hidden>
-  <div class="row" style="padding-top:8px"><b class="grow" id="label"></b><button id="invite">انسخ رابط الدعوة</button></div>
+  <div class="row" style="padding-top:8px"><b class="grow" id="label"></b><button id="open">☰</button></div>
+  <aside id="menu" hidden>
+    <button id="close">✕ إغلاق</button>
+    <label id="change" for="file" class="person" hidden>🎬 تغيير الفيلم</label>
+    <div>رمز الدعوة: <b id="roomcode" style="user-select:all"></b></div>
+    <button id="copycode">انسخ الرمز</button>
+    <button id="invite">انسخ رابط الدعوة</button>
+    <b>المشاهدين</b>
+    <div id="people"></div>
+  </aside>
   <div id="stage">
     <video id="video" playsinline></video>
+    <label id="pick" for="file" hidden>🎬 اختر الفيلم</label>
+    <div id="toast" hidden></div>
     <div id="bar">
       <button id="play">⏯</button><button id="back">-10</button>
       <input id="seek" type="range" min="0" max="1000" value="0">
       <button id="fwd">+10</button><button id="full">⛶</button>
     </div>
   </div>
-  <div class="row"><input id="file" type="file" accept="video/*" class="grow" hidden><button id="sound" hidden>🔊 شغّل الصوت والصورة</button></div>
-  <div class="row" id="people"></div>
+  <div class="row"><input id="file" type="file" accept="video/*" hidden><button id="sound" hidden>🔊 شغّل الصوت والصورة</button></div>
   <div class="row" id="reacts"><button>❤️</button><button>😂</button><button>😮</button><button>😢</button><button>👏</button></div>
   <div id="chat"></div>
   <div class="row" style="padding-bottom:8px"><input id="msg" class="grow" placeholder="اكتب رسالة"><button class="main" id="send">إرسال</button></div>
@@ -90,7 +106,7 @@ $('create').onclick = async () => {
   try {
     await signIn();
     const code = Math.random().toString(36).slice(2, 10);
-    await db.doc('rooms/' + code).set({host: uid, time: 0, dur: 0, playing: false, at: Date.now()});
+    await db.doc('rooms/' + code).set({host: uid, hostName: myName, time: 0, dur: 0, playing: false, at: Date.now()});
     await enter(code);
   } catch (e) { fail(e); }
 };
@@ -111,10 +127,12 @@ async function enter(code) {
   host = snap.data().host === uid;
   history.replaceState(null, '', '?r=' + code);
   $('home').hidden = true; $('room').hidden = false;
-  $('label').textContent = (host ? '👑 ' : '🌙 ') + myName + ' | ' + code;
-  $('file').hidden = !host; $('sound').hidden = host;
+  $('label').textContent = (host ? '👑 ' : '🌙 ') + myName;
+  $('roomcode').textContent = code;
+  $('pick').hidden = $('change').hidden = !host; $('sound').hidden = host;
   controls();
-  ref.onSnapshot(s => state = s.data(), fail);
+  ref.onSnapshot(s => { state = s.data(); people(); }, fail);
+  ref.collection('peers').onSnapshot(s => { list = s.docs; people(); }, fail);
   if (host) watchViewers(); else await joinAsViewer();
   chat();
 }
@@ -129,12 +147,8 @@ function watchViewers() {
       let p = peers[id];
       if (!p) {
         p = peers[id] = {cmd: d.cmd && d.cmd.n};
-        p.chip = document.createElement('button');
-        p.chip.onclick = () => ref.collection('peers').doc(id).update({can: !p.can}).catch(fail);
-        $('people').append(p.chip);
       }
       p.can = !!d.can;
-      p.chip.textContent = d.name + (p.can ? ' 🎮 معه تحكم' : ' ➕ أعطه التحكم');
       if (p.join !== d.join) { p.join = d.join; await connect(id); }
       if (p.pc && d.answer && d.answer.id === p.offer && p.pc.signalingState === 'have-local-offer')
         await p.pc.setRemoteDescription({type: 'answer', sdp: d.answer.sdp}).catch(fail);
@@ -168,6 +182,7 @@ $('file').onchange = async () => {
     v.src = URL.createObjectURL(f);
     await v.play();
     stream = v.captureStream();
+    $('pick').hidden = true; $('menu').hidden = true;
     await new Promise(r => setTimeout(r, 800));
     for (const id in peers) await connect(id);
     publish();
@@ -185,6 +200,7 @@ async function joinAsViewer() {
   let pc;
   me.onSnapshot(async s => {
     const d = s.data();
+    if (d.can && !can) toast('👑 صار عندك صلاحية التحكم');
     can = !!d.can; controls();
     if (!d.offer || d.offer.id === lastOffer) return;
     lastOffer = d.offer.id;
@@ -227,7 +243,57 @@ $('full').onclick = async () => {
     await screen.orientation.lock('landscape');
   } catch (e) {}
 };
-$('invite').onclick = () => navigator.clipboard.writeText(location.href).then(() => $('invite').textContent = 'انتسخ ✓', () => prompt('انسخ الرابط', location.href));
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) {
+    const t = document.createElement('textarea');
+    t.value = text; document.body.append(t); t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    if (!ok) return prompt('انسخ من هون', text);
+  }
+  toast('انتسخ ✓');
+}
+$('invite').onclick = () => copy(location.href);
+$('copycode').onclick = () => copy($('roomcode').textContent);
+$('open').onclick = () => $('menu').hidden = false;
+$('close').onclick = () => $('menu').hidden = true;
+
+let toastTimer, list = [];
+function toast(text) {
+  $('toast').textContent = text; $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').hidden = true, 2000);
+}
+function person(name, role) {
+  const row = document.createElement('div'), n = document.createElement('span'), r = document.createElement('small');
+  row.className = 'person'; n.textContent = name; r.textContent = role;
+  row.append(n, r); $('people').append(row);
+  return row;
+}
+function people() {
+  $('people').textContent = '';
+  person(state.hostName || 'صاحب الغرفة', '👑 هوست');
+  list.forEach(doc => {
+    const d = doc.data(), row = person(d.name, d.can ? '🎮 أدمن' : 'مشاهد');
+    if (!host) return;
+    const btn = document.createElement('button');
+    btn.textContent = d.can ? 'اسحب' : 'أعطه التحكم';
+    btn.onclick = () => doc.ref.update({can: !d.can}).catch(fail);
+    row.append(btn);
+  });
+}
+
+let lastTap = 0, lastSide = 0;
+v.addEventListener('pointerup', e => {
+  const box = v.getBoundingClientRect(), side = e.clientX > box.left + box.width / 2 ? 1 : -1;
+  if (e.timeStamp - lastTap < 350 && side === lastSide) {
+    lastTap = 0;
+    if (!(host || can)) return;
+    act('skip', 3 * side);
+    toast(side > 0 ? '3 ثواني لقدام ⏩' : '⏪ 3 ثواني لورا');
+  } else { lastTap = e.timeStamp; lastSide = side; }
+});
 
 function chat() {
   let first = true;
