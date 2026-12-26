@@ -58,6 +58,14 @@ video{width:100%;height:100%;object-fit:contain}
 input.bad{border-color:#ff8a8a}
 input.bad::placeholder{color:#ff8a8a}
 .screen>*{flex-shrink:0}
+#dm img{max-width:100%;border-radius:10px;display:block}
+#dm audio{max-width:220px;display:block}
+#call{position:fixed;inset:0;z-index:20;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:16px;text-align:center}
+#remote{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#local{position:absolute;top:16px;left:16px;width:28%;border-radius:12px;transform:scaleX(-1);z-index:1}
+#callinfo,#callbar{position:relative;z-index:2}
+#callbar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#hang{background:#d64545;border:0}
 </style>
 </head>
 <body>
@@ -127,13 +135,23 @@ input.bad::placeholder{color:#ff8a8a}
   <div id="result"></div>
   <b>طلبات الصداقة</b><div id="requests"></div>
   <b>أصدقائي</b><div id="friends"></div>
+  <b>المحظورين</b><div id="blocked"></div>
   <button class="back">رجوع</button>
 </section>
 <section id="chatpage" hidden>
-  <div class="row"><b class="grow" id="peer"></b><button class="main" id="watchinvite">🎬 دعوة</button><button id="unfriend">حذف الصديق</button><button id="closechat">رجوع</button></div>
+  <div class="row"><b class="grow" id="peer"></b><button id="voicecall">📞</button><button id="videocall">📹</button><button class="main" id="watchinvite">🎬 دعوة</button><button id="block">🚫 حظر</button><button id="unfriend">حذف الصديق</button><button id="closechat">رجوع</button></div>
   <div id="dm"></div>
-  <div class="row"><input id="dmtext" class="grow" placeholder="اكتب رسالة" maxlength="1000"><button class="main" id="dmsend">إرسال</button></div>
+  <div class="row"><label for="pic">📷</label><input id="pic" type="file" accept="image/*" hidden><button id="mic">🎙️</button><input id="dmtext" class="grow" placeholder="اكتب رسالة" maxlength="1000"><button class="main" id="dmsend">إرسال</button></div>
 </section>
+<div id="call" hidden>
+  <video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
+  <div id="callinfo"><h1 id="callname"></h1><p id="callstate"></p></div>
+  <div id="callbar">
+    <button class="main" id="answer">✅ رد</button>
+    <button id="mute">🎤 كتم</button><button id="cam">📷 إيقاف</button><button id="flip">🔄 قلب</button>
+    <button id="hang">📵 إنهاء</button>
+  </div>
+</div>
 <div id="note" hidden></div>
 <div id="ask" hidden><span id="asktext"></span><button class="main" id="yes">قبول</button><button id="no">لا</button></div>
 
@@ -352,10 +370,13 @@ function card(box, user, ...buttons) {
 function startSocial() {
   if (social) return;
   social = true;
+  watchBlocks();
+  beat();
   db.doc('emails/' + auth.currentUser.email).set({uid}).catch(() => {});
   let first = true;
   db.collection('friends').where('users', 'array-contains', uid).onSnapshot(async s => {
     links = s.docs;
+    watchFriends();
     const fresh = first ? [] : s.docChanges();
     first = false;
     for (const c of fresh) {
@@ -381,7 +402,10 @@ async function drawFriends() {
   $('requests').textContent = $('friends').textContent = '';
   let waiting = 0;
   items.forEach(({doc, d, who}) => {
-    if (d.status === 'accepted') card($('friends'), who, ['💬', () => openChat(doc.id, who)]);
+    if (d.status === 'accepted') {
+      card($('friends'), {...who, name: who.name + ' ' + status(who)}, ['💬', () => openChat(doc.id, who)]);
+      if (doc.id === openId) $('peer').textContent = who.name + ' ' + status(who);
+    }
     else if (d.from === uid) card($('requests'), who, ['إلغاء', () => doc.ref.delete().catch(fail)]);
     else {
       waiting++;
@@ -421,7 +445,14 @@ function openChat(id, who) {
     s.docChanges().forEach(c => {
       if (c.type !== 'added') return;
       const m = c.doc.data(), p = document.createElement('p');
-      p.textContent = m.text;
+      p.textContent = m.text || '';
+      if (String(m.image).startsWith('data:image/')) {
+        const img = document.createElement('img'); img.src = m.image; p.append(img);
+        img.onload = () => $('dm').scrollTop = $('dm').scrollHeight;
+      }
+      if (String(m.audio).startsWith('data:audio/')) {
+        const audio = document.createElement('audio'); audio.controls = true; audio.src = m.audio; p.append(audio);
+      }
       if (m.from === uid) p.className = 'mine';
       else if (m.invite) {
         const b = document.createElement('button');
@@ -435,6 +466,7 @@ function openChat(id, who) {
 }
 function closeChat() {
   if (stopDm) stopDm();
+  if (recorder) recorder.stop();
   stopDm = null; openId = null;
   show('comm');
 }
@@ -499,6 +531,237 @@ async function drawInvites() {
   }]));
 }
 
+const status = u => Date.now() - (u.seen || 0) < 70000 ? (u.watching ? '🍿 عم يشاهد' : '🟢 متصل') : '⚪';
+const watchers = {};
+let blocks = [];
+function beat() {
+  if (uid && profile && document.visibilityState === 'visible')
+    db.doc('users/' + uid).update({seen: Date.now(), watching: !!ref}).catch(() => {});
+}
+setInterval(() => { beat(); if (social) drawFriends(); }, 30000);
+document.addEventListener('visibilitychange', beat);
+function watchFriends() {
+  const live = links.filter(l => l.data().status === 'accepted');
+  Object.keys(watchers).forEach(id => {
+    if (!live.some(l => l.id === id)) { watchers[id].forEach(stop => stop()); delete watchers[id]; }
+  });
+  live.forEach(l => {
+    if (watchers[l.id]) return;
+    const other = otherOf(l.data());
+    let last;
+    watchers[l.id] = [
+      db.doc('users/' + other).onSnapshot(s => {
+        const u = s.data();
+        if (!u) return;
+        people_[other] = Promise.resolve(u);
+        const now = status(u) + u.name;
+        if (now !== last) { last = now; drawFriends(); }
+      }, () => {}),
+      db.doc('calls/' + l.id).onSnapshot(s => onCall(l.id, other, s.data()), () => {})
+    ];
+  });
+}
+
+function watchBlocks() {
+  db.collection('blocks').where('by', '==', uid).onSnapshot(async s => {
+    blocks = s.docs;
+    const users = await Promise.all(blocks.map(b => getUser(b.data().user)));
+    $('blocked').textContent = '';
+    blocks.forEach((b, i) => card($('blocked'), users[i], ['فك الحظر', () => b.ref.delete().catch(fail)]));
+  }, () => {});
+}
+$('block').onclick = async () => {
+  const id = openId, link = links.find(l => l.id === id);
+  if (!link || !confirm('بدك تحظر هالشخص؟')) return;
+  const other = otherOf(link.data());
+  closeChat();
+  try {
+    await db.doc('blocks/' + uid + '_' + other).set({by: uid, user: other});
+    await db.doc('friends/' + id).delete();
+  } catch (e) { fail(e); }
+};
+
+async function sendMedia(pair, extra) {
+  try {
+    await db.collection('friends/' + pair + '/m').add({from: uid, text: '', at: Date.now(), ...extra});
+    await db.doc('friends/' + pair).update({lastBy: uid, lastAt: Date.now()});
+  } catch (e) { fail(e); }
+}
+$('pic').onchange = () => {
+  const file = $('pic').files[0], pair = openId;
+  if (!file || !pair) return;
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'), k = Math.min(1, 900 / Math.max(img.width, img.height));
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL('image/jpeg', 0.6);
+    if (data.length > 700000) return note('الصورة كبيرة كتير');
+    sendMedia(pair, {image: data});
+  };
+  img.src = URL.createObjectURL(file);
+  $('pic').value = '';
+};
+let recorder = null;
+$('mic').onclick = async () => {
+  if (recorder) return recorder.stop();
+  const pair = openId;
+  try {
+    const media = await navigator.mediaDevices.getUserMedia({audio: true});
+    const rec = recorder = new MediaRecorder(media, {audioBitsPerSecond: 24000}), parts = [];
+    const limit = setTimeout(() => rec.state !== 'inactive' && rec.stop(), 60000);
+    rec.ondataavailable = e => parts.push(e.data);
+    rec.onstop = () => {
+      clearTimeout(limit);
+      media.getTracks().forEach(t => t.stop());
+      recorder = null; $('mic').textContent = '🎙️';
+      const reader = new FileReader();
+      reader.onload = () => reader.result.length > 700000 ? note('التسجيل طويل كتير') : sendMedia(pair, {audio: reader.result});
+      reader.readAsDataURL(new Blob(parts, {type: rec.mimeType}));
+    };
+    rec.start();
+    $('mic').textContent = '⏹️';
+  } catch (e) { note('لازم تسمح بالمايك'); }
+};
+
+let call = null, ringer = null;
+function ring(on) {
+  if (ringer) { clearInterval(ringer.timer); ringer.ctx.close(); ringer = null; }
+  if (!on) return;
+  const ctx = new AudioContext();
+  const beep = () => {
+    const o = ctx.createOscillator();
+    o.connect(ctx.destination); o.frequency.value = 520;
+    o.start(); o.stop(ctx.currentTime + 0.5);
+    if (navigator.vibrate) navigator.vibrate(500);
+  };
+  beep();
+  ringer = {ctx, timer: setInterval(beep, 1800)};
+}
+function showCall(name, text, incoming) {
+  $('callname').textContent = name; $('callstate').textContent = text;
+  $('answer').hidden = !incoming;
+  $('mute').hidden = incoming;
+  $('cam').hidden = $('flip').hidden = incoming || !call.video;
+  $('local').hidden = !call.video;
+  $('mute').textContent = '🎤 كتم'; $('cam').textContent = '📷 إيقاف';
+  $('call').hidden = false;
+}
+async function openPeer(mine) {
+  mine.media = await navigator.mediaDevices.getUserMedia({audio: true, video: mine.video ? {facingMode: 'user'} : false});
+  if (call !== mine) { mine.media.getTracks().forEach(t => t.stop()); throw new Error('انتهت المكالمة'); }
+  $('local').srcObject = mine.media;
+  const pc = mine.pc = new RTCPeerConnection(ice);
+  mine.media.getTracks().forEach(t => pc.addTrack(t, mine.media));
+  pc.ontrack = e => { $('remote').srcObject = e.streams[0]; $('remote').play().catch(() => {}); };
+  pc.onconnectionstatechange = () => {
+    if (call !== mine) return;
+    if (pc.connectionState === 'connected') $('callstate').textContent = 'متصل';
+    if (pc.connectionState === 'failed') { note('انقطع الاتصال'); endCall(); }
+  };
+  return pc;
+}
+function cleanCall() {
+  if (!call) return;
+  ring(false);
+  clearTimeout(call.timeout);
+  if (call.media) call.media.getTracks().forEach(t => t.stop());
+  if (call.pc) call.pc.close();
+  $('remote').srcObject = $('local').srcObject = null;
+  $('call').hidden = true;
+  call = null;
+}
+function endCall() {
+  if (!call) return;
+  db.doc('calls/' + call.pair).update({status: 'ended'}).catch(() => {});
+  cleanCall();
+}
+async function startCall(video) {
+  const pair = openId;
+  if (!pair || call) return;
+  const link = links.find(l => l.id === pair), other = otherOf(link.data());
+  const mine = call = {pair, video, at: Date.now(), caller: true};
+  showCall((await getUser(other)).name, 'عم يرن...', false);
+  try {
+    const pc = await openPeer(mine);
+    await pc.setLocalDescription(await pc.createOffer());
+    await gathered(pc);
+    if (call !== mine) return;
+    await db.doc('calls/' + pair).set({from: uid, to: other, video, status: 'ringing', offer: pc.localDescription.sdp, at: mine.at});
+    mine.timeout = setTimeout(() => { if (call === mine && !mine.answered) { note('ما رد'); endCall(); } }, 45000);
+  } catch (e) {
+    if (call === mine) { cleanCall(); note('تعذرت المكالمة، تأكد من إذن المايك والكاميرا'); }
+  }
+}
+async function onCall(pair, other, d) {
+  if (!d) return;
+  if (call && call.pair === pair && d.at === call.at) {
+    if (d.status === 'ended') { cleanCall(); note('انتهت المكالمة'); }
+    else if (d.status === 'accepted' && call.caller && !call.answered) {
+      call.answered = true;
+      await call.pc.setRemoteDescription({type: 'answer', sdp: d.answer}).catch(fail);
+    }
+    return;
+  }
+  if (d.status !== 'ringing' || d.to !== uid || Date.now() - d.at > 45000) return;
+  if (call) return;
+  const mine = call = {pair, video: d.video, at: d.at, offer: d.offer};
+  ring(true);
+  mine.timeout = setTimeout(() => { if (call === mine && !mine.answered) cleanCall(); }, 45000);
+  const who = await getUser(other);
+  if (call === mine) showCall(who.name, d.video ? '📹 مكالمة فيديو' : '📞 مكالمة صوتية', true);
+}
+$('answer').onclick = async () => {
+  const mine = call;
+  if (!mine || mine.answered) return;
+  mine.answered = true;
+  ring(false);
+  $('answer').hidden = true; $('mute').hidden = false;
+  $('cam').hidden = $('flip').hidden = !mine.video;
+  $('callstate').textContent = 'عم يتصل...';
+  try {
+    const pc = await openPeer(mine);
+    await pc.setRemoteDescription({type: 'offer', sdp: mine.offer});
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc);
+    if (call !== mine) return;
+    await db.doc('calls/' + mine.pair).update({answer: pc.localDescription.sdp, status: 'accepted'});
+  } catch (e) {
+    if (call === mine) { endCall(); note('تعذر الرد، تأكد من إذن المايك والكاميرا'); }
+  }
+};
+$('voicecall').onclick = () => startCall(false);
+$('videocall').onclick = () => startCall(true);
+$('hang').onclick = endCall;
+$('mute').onclick = () => {
+  const t = call && call.media && call.media.getAudioTracks()[0];
+  if (!t) return;
+  t.enabled = !t.enabled;
+  $('mute').textContent = t.enabled ? '🎤 كتم' : '🔇 إلغاء الكتم';
+};
+$('cam').onclick = () => {
+  const t = call && call.media && call.media.getVideoTracks()[0];
+  if (!t) return;
+  t.enabled = !t.enabled;
+  $('cam').textContent = t.enabled ? '📷 إيقاف' : '📷 تشغيل';
+};
+$('flip').onclick = async () => {
+  const mine = call;
+  if (!mine || !mine.pc || !mine.video) return;
+  const old = mine.media.getVideoTracks()[0];
+  const facing = mine.facing === 'environment' ? 'user' : 'environment';
+  old.stop();
+  try {
+    const t = (await navigator.mediaDevices.getUserMedia({video: {facingMode: facing}})).getVideoTracks()[0];
+    if (call !== mine) return t.stop();
+    await mine.pc.getSenders().find(x => x.track && x.track.kind === 'video').replaceTrack(t);
+    mine.media.removeTrack(old); mine.media.addTrack(t);
+    mine.facing = facing;
+    $('local').style.transform = facing === 'user' ? 'scaleX(-1)' : 'none';
+  } catch (e) { note('ما قدرت أقلب الكاميرا'); }
+};
+addEventListener('pagehide', endCall);
+
 function editProfile() {
   photo = profile ? profile.photo : '';
   $('preview').src = photo || AVATAR;
@@ -525,7 +788,7 @@ async function saveProfile(name, username, picture) {
   const batch = db.batch();
   if (!taken.exists) batch.set(db.doc('usernames/' + username), {uid});
   if (profile && profile.username !== username) batch.delete(db.doc('usernames/' + profile.username));
-  batch.set(db.doc('users/' + uid), {name, username, photo: picture});
+  batch.set(db.doc('users/' + uid), {name, username, photo: picture}, {merge: true});
   await batch.commit();
 }
 $('save').onclick = async () => {
