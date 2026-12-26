@@ -38,16 +38,63 @@ video{width:100%;height:100%;object-fit:contain}
 .person span{flex:1;overflow-wrap:anywhere}
 #pick{position:absolute;align-self:center;z-index:2;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:12px 18px}
 #toast{position:absolute;top:10px;align-self:center;z-index:3;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:8px 16px}
+#over{position:absolute;top:52px;align-self:center;z-index:2;max-width:90%;background:#000b;border-radius:12px;padding:6px 12px;pointer-events:none}
+#count{position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;font-size:5rem;font-weight:900;color:var(--moon);background:#000a}
+#typing{padding:0 14px;min-height:1.4em;font-size:.8rem;opacity:.7}
+.screen{margin:auto;width:100%;max-width:420px;padding:20px;display:flex;flex-direction:column;gap:12px;text-align:center;overflow:auto}
+.tile{padding:26px;font-size:1.5rem;font-weight:900;border-radius:24px}
+.avatar{width:96px;height:96px;border-radius:50%;object-fit:cover;background:var(--card);border:2px solid var(--moon);margin:auto}
 </style>
 </head>
 <body>
-<section id="home">
-  <div class="moon"></div>
-  <h1>شاهد مع قمر</h1>
+<section id="login" class="screen" hidden>
+  <div class="moon"></div><h1>شاهد مع قمر</h1>
+  <input id="email" type="email" placeholder="الإيميل">
+  <input id="pass" type="password" placeholder="كلمة السر (6 أحرف على الأقل)">
+  <button class="main" id="signin">تسجيل الدخول</button>
+  <button id="signup">إنشاء حساب</button>
+  <button id="forgot">نسيت كلمة السر</button>
+</section>
+<section id="verify" class="screen" hidden>
+  <h1>أكّد إيميلك</h1>
+  <p>بعتنالك رابط على الإيميل. اضغط عليه وارجع لهون (شوف البريد المزعج كمان).</p>
+  <button class="main" id="verified">أكدت، تابع</button>
+  <button id="resend">ابعت الرابط مرة تانية</button>
+  <button class="logout">خروج</button>
+</section>
+<section id="profile" class="screen" hidden>
+  <h1>ملفك الشخصي</h1>
+  <img class="avatar" id="preview" alt="">
+  <label for="photo">📷 اختار صورة</label><input id="photo" type="file" accept="image/*" hidden>
   <input id="name" placeholder="اسمك" maxlength="30">
+  <input id="username" dir="ltr" placeholder="username" maxlength="20">
+  <button class="main" id="save">حفظ</button>
+</section>
+<section id="main" class="screen" hidden>
+  <img class="avatar" id="myphoto" alt="">
+  <b id="me"></b>
+  <button class="main tile" id="goWatch">🎬 المشاهدة</button>
+  <button class="tile" id="goComm">💬 التواصل</button>
+  <button id="edit">تعديل الملف الشخصي</button>
+  <button class="logout">تسجيل الخروج</button>
+</section>
+<section id="watch" class="screen" hidden>
+  <h1>المشاهدة</h1>
+  <button class="tile" data-mode="مشاهدة مع صديق">👥 مع صديق</button>
+  <button class="tile" data-mode="مشاهدة جماعية">🍿 جماعية</button>
+  <button class="back">رجوع</button>
+</section>
+<section id="comm" class="screen" hidden>
+  <h1>التواصل</h1>
+  <p>الأصدقاء والدردشة والمكالمات جايين بالمراحل الجاية.</p>
+  <button class="back">رجوع</button>
+</section>
+<section id="home" class="screen" hidden>
+  <h1 id="mode">المشاهدة</h1>
   <button class="main" id="create">أنشئ غرفة (هوست)</button>
   <input id="code" placeholder="رمز الدعوة أو رابط الغرفة">
   <button id="join">ادخل كمشاهد</button>
+  <button class="back">رجوع</button>
 </section>
 
 <section id="room" hidden>
@@ -58,6 +105,9 @@ video{width:100%;height:100%;object-fit:contain}
     <div>رمز الدعوة: <b id="roomcode" style="user-select:all"></b></div>
     <button id="copycode">انسخ الرمز</button>
     <button id="invite">انسخ رابط الدعوة</button>
+    <button id="lock" hidden></button>
+    <button id="cd" hidden>⏱ عد تنازلي</button>
+    <button id="leave">🚪 خروج من الغرفة</button>
     <b>المشاهدين</b>
     <div id="people"></div>
   </aside>
@@ -65,15 +115,18 @@ video{width:100%;height:100%;object-fit:contain}
     <video id="video" playsinline></video>
     <label id="pick" for="file" hidden>🎬 اختر الفيلم</label>
     <div id="toast" hidden></div>
+    <div id="over" hidden></div>
+    <div id="count" hidden></div>
     <div id="bar">
       <button id="play">⏯</button><button id="back">-10</button>
       <input id="seek" type="range" min="0" max="1000" value="0">
-      <button id="fwd">+10</button><button id="full">⛶</button>
+      <button id="fwd">+10</button><button id="pip">⧉</button><button id="full">⛶</button>
     </div>
   </div>
   <div class="row"><input id="file" type="file" accept="video/*" hidden><button id="sound" hidden>🔊 شغّل الصوت والصورة</button></div>
   <div class="row" id="reacts"><button>❤️</button><button>😂</button><button>😮</button><button>😢</button><button>👏</button></div>
   <div id="chat"></div>
+  <div id="typing"></div>
   <div class="row" style="padding-bottom:8px"><input id="msg" class="grow" placeholder="اكتب رسالة"><button class="main" id="send">إرسال</button></div>
 </section>
 
@@ -94,19 +147,96 @@ const fail = e => alert('صار خطأ: ' + e.message);
 const ice = {iceServers: [{urls: 'stun:stun.l.google.com:19302'}]};
 let ref, uid, myName, host = false, can = false, stream = null, state = {}, lastOffer = '';
 const peers = {};
-$('name').value = localStorage.getItem('name') || '';
 $('code').value = new URLSearchParams(location.search).get('r') || '';
 
-async function signIn() {
-  myName = $('name').value.trim();
-  if (!myName) throw new Error('اكتب اسمك أولاً');
-  localStorage.setItem('name', myName);
-  await new Promise(done => { const off = auth.onAuthStateChanged(() => { off(); done(); }); });
-  uid = (auth.currentUser || (await auth.signInAnonymously()).user).uid;
+let profile = null, photo = '';
+const screens = ['login', 'verify', 'profile', 'main', 'watch', 'comm', 'home'];
+const show = id => screens.forEach(x => $(x).hidden = x !== id);
+const AVATAR = 'icon-192.png';
+
+async function route() {
+  const u = auth.currentUser;
+  if (!u || u.isAnonymous) return show('login');
+  if (!u.emailVerified) return show('verify');
+  uid = u.uid;
+  try {
+    const snap = await db.doc('users/' + uid).get();
+    profile = snap.data() || null;
+  } catch (e) { return fail(e); }
+  if (!profile) return editProfile();
+  myName = profile.name;
+  $('me').textContent = profile.name + ' (@' + profile.username + ')';
+  $('myphoto').src = profile.photo || AVATAR;
+  show($('code').value ? 'home' : 'main');
 }
+auth.onAuthStateChanged(() => { if (!ref) route(); });
+auth.languageCode = 'ar';
+
+const creds = () => [$('email').value.trim(), $('pass').value];
+$('signin').onclick = () => auth.signInWithEmailAndPassword(...creds()).catch(fail);
+$('signup').onclick = async () => {
+  try {
+    const c = await auth.createUserWithEmailAndPassword(...creds());
+    await c.user.sendEmailVerification();
+  } catch (e) { fail(e); }
+};
+$('forgot').onclick = () => {
+  const mail = $('email').value.trim();
+  if (!mail) return alert('اكتب إيميلك أولاً');
+  auth.sendPasswordResetEmail(mail).then(() => alert('إذا الإيميل مسجل، بيوصلك رابط'), fail);
+};
+$('resend').onclick = () => auth.currentUser.sendEmailVerification().then(() => alert('انبعت'), fail);
+$('verified').onclick = async () => {
+  try {
+    await auth.currentUser.reload();
+    if (!auth.currentUser.emailVerified) return alert('لسا ما تأكد الإيميل');
+    await auth.currentUser.getIdToken(true);
+    route();
+  } catch (e) { fail(e); }
+};
+document.querySelectorAll('.logout').forEach(b => b.onclick = () => auth.signOut().then(() => location.href = location.pathname));
+
+function editProfile() {
+  photo = profile ? profile.photo : '';
+  $('preview').src = photo || AVATAR;
+  $('name').value = profile ? profile.name : '';
+  $('username').value = profile ? profile.username : '';
+  show('profile');
+}
+$('edit').onclick = editProfile;
+$('photo').onchange = () => {
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'), m = Math.min(img.width, img.height);
+    c.width = c.height = 128;
+    c.getContext('2d').drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, 128, 128);
+    photo = c.toDataURL('image/jpeg', 0.8);
+    $('preview').src = photo;
+  };
+  img.src = URL.createObjectURL($('photo').files[0]);
+};
+$('save').onclick = async () => {
+  const name = $('name').value.trim(), username = $('username').value.trim().toLowerCase();
+  if (!name || !/^[a-z0-9_]{3,20}$/.test(username))
+    return alert('اكتب اسمك، واسم مستخدم من 3 أحرف على الأقل (إنكليزي وأرقام و _)');
+  try {
+    const taken = await db.doc('usernames/' + username).get();
+    if (taken.exists && taken.data().uid !== uid) return alert('اسم المستخدم محجوز');
+    const batch = db.batch();
+    if (!taken.exists) batch.set(db.doc('usernames/' + username), {uid});
+    if (profile && profile.username !== username) batch.delete(db.doc('usernames/' + profile.username));
+    batch.set(db.doc('users/' + uid), {name, username, photo});
+    await batch.commit();
+    route();
+  } catch (e) { fail(e); }
+};
+$('goWatch').onclick = () => show('watch');
+$('goComm').onclick = () => show('comm');
+document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { $('mode').textContent = b.dataset.mode; show('home'); });
+document.querySelectorAll('.back').forEach(b => b.onclick = () => { $('code').value = ''; show('main'); });
+
 $('create').onclick = async () => {
   try {
-    await signIn();
     const code = Math.random().toString(36).slice(2, 10);
     await db.doc('rooms/' + code).set({host: uid, hostName: myName, time: 0, dur: 0, playing: false, at: Date.now()});
     await enter(code);
@@ -114,7 +244,6 @@ $('create').onclick = async () => {
 };
 $('join').onclick = async () => {
   try {
-    await signIn();
     const raw = $('code').value.trim();
     const code = (raw.includes('r=') ? raw.split('r=')[1] : raw).toLowerCase();
     if (!code) throw new Error('اكتب رمز الدعوة');
@@ -131,10 +260,29 @@ async function enter(code) {
   $('home').hidden = true; $('room').hidden = false;
   $('label').textContent = (host ? '👑 ' : '🌙 ') + myName;
   $('roomcode').textContent = code;
-  $('pick').hidden = $('change').hidden = !host; $('sound').hidden = host;
+  $('pick').hidden = $('change').hidden = $('lock').hidden = $('cd').hidden = !host; $('sound').hidden = host;
   controls();
-  ref.onSnapshot(s => { state = s.data(); people(); }, fail);
-  ref.collection('peers').onSnapshot(s => { list = s.docs; people(); }, fail);
+  let lastCount;
+  ref.onSnapshot(s => {
+    state = s.data(); people();
+    if (!host && (state.banned || []).includes(uid)) return quit('تم إخراجك من الغرفة');
+    $('lock').textContent = state.locked ? '🔓 افتح الغرفة' : '🔒 اقفل الغرفة';
+    if (lastCount !== undefined && (state.count || 0) !== lastCount) countdown();
+    lastCount = state.count || 0;
+    seen('host', state.hostName, state.typing);
+  }, fail);
+  let ready = false;
+  ref.collection('peers').onSnapshot(s => {
+    list = s.docs; people();
+    s.docChanges().forEach(c => {
+      const d = c.doc.data();
+      if (c.doc.id === uid) return;
+      if (ready && c.type === 'added') toast('👋 ' + d.name + ' انضم للغرفة');
+      if (c.type === 'removed') toast('🚪 ' + d.name + ' طلع من الغرفة');
+      else seen(c.doc.id, d.name, d.typing);
+    });
+    ready = true;
+  }, fail);
   if (host) watchViewers(); else await joinAsViewer();
   chat();
 }
@@ -146,6 +294,11 @@ function watchViewers() {
   ref.collection('peers').onSnapshot(s => {
     s.docChanges().forEach(async c => {
       const id = c.doc.id, d = c.doc.data();
+      if (c.type === 'removed') {
+        if (peers[id] && peers[id].pc) peers[id].pc.close();
+        delete peers[id];
+        return;
+      }
       let p = peers[id];
       if (!p) {
         p = peers[id] = {cmd: d.cmd && d.cmd.n};
@@ -187,7 +340,8 @@ $('file').onchange = async () => {
     $('pick').hidden = true; $('menu').hidden = true;
     await new Promise(r => setTimeout(r, 800));
     for (const id in peers) await connect(id);
-    publish();
+    v.pause(); v.currentTime = 0;
+    publish(); startCount();
   } catch (e) { fail(e); }
 };
 function publish() {
@@ -198,10 +352,15 @@ setInterval(() => { if (host && stream && !v.paused) publish(); }, 5000);
 
 async function joinAsViewer() {
   const me = ref.collection('peers').doc(uid);
-  await me.set({name: myName, join: Date.now(), can: false});
+  try { await me.set({name: myName, join: Date.now(), can: false}); }
+  catch (e) {
+    $('room').hidden = true; $('home').hidden = false;
+    throw new Error('الغرفة مقفولة أو ما مسموحلك تدخلها');
+  }
   let pc;
   me.onSnapshot(async s => {
     const d = s.data();
+    if (!d) return;
     if (d.can && !can) toast('👑 صار عندك صلاحية التحكم');
     can = !!d.can; controls();
     if (!d.offer || d.offer.id === lastOffer) return;
@@ -282,7 +441,16 @@ function people() {
     const btn = document.createElement('button');
     btn.textContent = d.can ? 'اسحب' : 'أعطه التحكم';
     btn.onclick = () => doc.ref.update({can: !d.can}).catch(fail);
-    row.append(btn);
+    const kick = document.createElement('button');
+    kick.textContent = 'طرد';
+    kick.onclick = async () => {
+      if (!confirm('بدك تطرد ' + d.name + '؟')) return;
+      try {
+        await ref.update({banned: firebase.firestore.FieldValue.arrayUnion(doc.id)});
+        await doc.ref.delete();
+      } catch (e) { fail(e); }
+    };
+    row.append(btn, kick);
   });
 }
 
@@ -296,6 +464,79 @@ v.addEventListener('pointerup', e => {
     toast(side > 0 ? '3 ثواني لقدام ⏩' : '⏪ 3 ثواني لورا');
   } else { lastTap = e.timeStamp; lastSide = side; }
 });
+
+function startCount() {
+  if (!stream) return toast('اختار الفيلم أول');
+  v.pause();
+  ref.update({count: Date.now()}).catch(fail);
+}
+let countTimer;
+function countdown() {
+  clearInterval(countTimer);
+  let n = 10;
+  $('count').textContent = n; $('count').hidden = false; $('menu').hidden = true;
+  countTimer = setInterval(() => {
+    $('count').textContent = --n;
+    if (n > 0) return;
+    clearInterval(countTimer);
+    setTimeout(() => $('count').hidden = true, 500);
+    if (host && stream) v.play();
+  }, 1000);
+}
+$('cd').onclick = startCount;
+$('lock').onclick = () => ref.update({locked: !state.locked}).catch(fail);
+
+async function quit(msg) {
+  if (msg) alert(msg);
+  if (!host) await ref.collection('peers').doc(uid).delete().catch(() => {});
+  location.href = location.pathname;
+}
+$('leave').onclick = () => quit();
+addEventListener('pagehide', () => { if (ref && uid && !host) ref.collection('peers').doc(uid).delete(); });
+
+document.addEventListener('pointerdown', e => {
+  if (!$('menu').hidden && !$('menu').contains(e.target) && e.target !== $('open')) $('menu').hidden = true;
+});
+
+const typed = {}, typers = {};
+function seen(id, name, stamp) {
+  const old = typed[id];
+  typed[id] = stamp || 0;
+  if (old === undefined || id === uid || old === typed[id]) return;
+  clearTimeout(typers[id] && typers[id].timer);
+  if (!stamp) delete typers[id];
+  else typers[id] = {name, timer: setTimeout(() => { delete typers[id]; showTyping(); }, 3000)};
+  showTyping();
+}
+function showTyping() {
+  const names = Object.values(typers).map(t => t.name);
+  $('typing').textContent = names.length ? '✍️ ' + names.join(' و ') + ' عم يكتب...' : '';
+}
+let sentTyping = 0;
+function setTyping(value) {
+  const doc = host ? ref : ref.collection('peers').doc(uid);
+  doc.update({typing: value}).catch(() => {});
+}
+$('msg').oninput = () => {
+  if (Date.now() - sentTyping > 2000) { sentTyping = Date.now(); setTyping(sentTyping); }
+};
+
+$('pip').onclick = async () => {
+  try { await v.requestPictureInPicture(); }
+  catch (e) {
+    try {
+      await v.requestFullscreen();
+      alert('هلق اضغط زر الشاشة الرئيسية، ليصير الفيلم بنافذة صغيرة');
+    } catch (err) { toast('جهازك ما بيدعم النافذة الصغيرة'); }
+  }
+};
+
+let overTimer;
+function overlay(text) {
+  $('over').textContent = text; $('over').hidden = false;
+  clearTimeout(overTimer);
+  overTimer = setTimeout(() => $('over').hidden = true, 1500);
+}
 
 function chat() {
   let first = true;
@@ -315,13 +556,14 @@ function chat() {
       b.textContent = m.name + ': ';
       p.append(b, m.text);
       $('chat').append(p);
+      if (!first) overlay(m.name + ': ' + m.text);
       $('chat').scrollTop = $('chat').scrollHeight;
     });
     first = false;
   }, fail);
 }
 const post = (text, react) => ref.collection('m').add({name: myName, text, react, at: Date.now()}).catch(fail);
-$('send').onclick = () => { const t = $('msg').value.trim(); if (t) post(t, false); $('msg').value = ''; };
+$('send').onclick = () => { const t = $('msg').value.trim(); if (t) { post(t, false); sentTyping = 0; setTyping(0); } $('msg').value = ''; };
 $('msg').onkeydown = e => { if (e.key === 'Enter') $('send').click(); };
 $('reacts').onclick = e => { if (e.target.tagName === 'BUTTON') post(e.target.textContent, true); };
 </script>
