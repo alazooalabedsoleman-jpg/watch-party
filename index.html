@@ -44,6 +44,14 @@ video{width:100%;height:100%;object-fit:contain}
 .screen{margin:auto;width:100%;max-width:420px;padding:20px;display:flex;flex-direction:column;gap:12px;text-align:center;overflow:auto}
 .tile{padding:26px;font-size:1.5rem;font-weight:900;border-radius:24px}
 .avatar{width:96px;height:96px;border-radius:50%;object-fit:cover;background:var(--card);border:2px solid var(--moon);margin:auto}
+.friend{display:flex;align-items:center;gap:8px;text-align:start;background:var(--card);border-radius:16px;padding:8px}
+.friend img{width:44px;height:44px;border-radius:50%;object-fit:cover}
+.friend span{flex:1;overflow-wrap:anywhere}
+#chatpage{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 0}
+#dm{flex:1;overflow:auto;padding:0 10px;display:flex;flex-direction:column;gap:6px}
+#dm p{margin:0;background:var(--card);border-radius:14px;padding:6px 12px;max-width:80%;align-self:flex-end;overflow-wrap:anywhere}
+#dm p.mine{background:var(--moon);color:var(--bg);align-self:flex-start}
+#note{position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9;width:max-content;max-width:90%;background:var(--moon);color:var(--bg);font-weight:700;border-radius:14px;padding:8px 16px}
 </style>
 </head>
 <body>
@@ -86,9 +94,20 @@ video{width:100%;height:100%;object-fit:contain}
 </section>
 <section id="comm" class="screen" hidden>
   <h1>التواصل</h1>
-  <p>الأصدقاء والدردشة والمكالمات جايين بالمراحل الجاية.</p>
+  <input id="query" dir="ltr" placeholder="username أو email">
+  <button class="main" id="search">🔍 بحث</button>
+  <div id="result"></div>
+  <b>طلبات الصداقة</b><div id="requests"></div>
+  <b>أصدقائي</b><div id="friends"></div>
   <button class="back">رجوع</button>
 </section>
+<section id="chatpage" hidden>
+  <div class="row"><b class="grow" id="peer"></b><button id="unfriend">حذف الصديق</button><button id="closechat">رجوع</button></div>
+  <div id="dm"></div>
+  <div class="row"><input id="dmtext" class="grow" placeholder="اكتب رسالة" maxlength="1000"><button class="main" id="dmsend">إرسال</button></div>
+</section>
+<div id="note" hidden></div>
+
 <section id="home" class="screen" hidden>
   <h1 id="mode">المشاهدة</h1>
   <button class="main" id="create">أنشئ غرفة (هوست)</button>
@@ -150,7 +169,7 @@ const peers = {};
 $('code').value = new URLSearchParams(location.search).get('r') || '';
 
 let profile = null, photo = '';
-const screens = ['login', 'verify', 'profile', 'main', 'watch', 'comm', 'home'];
+const screens = ['login', 'verify', 'profile', 'main', 'watch', 'comm', 'chatpage', 'home'];
 const show = id => screens.forEach(x => $(x).hidden = x !== id);
 const AVATAR = 'icon-192.png';
 
@@ -165,6 +184,7 @@ async function route() {
   } catch (e) { return fail(e); }
   if (!profile) return editProfile();
   myName = profile.name;
+  startSocial();
   $('me').textContent = profile.name + ' (@' + profile.username + ')';
   $('myphoto').src = profile.photo || AVATAR;
   show($('code').value ? 'home' : 'main');
@@ -195,6 +215,124 @@ $('verified').onclick = async () => {
   } catch (e) { fail(e); }
 };
 document.querySelectorAll('.logout').forEach(b => b.onclick = () => auth.signOut().then(() => location.href = location.pathname));
+
+let social = false, links = [], openId = null, stopDm = null, noteTimer;
+const people_ = {};
+const pairOf = other => [uid, other].sort().join('_');
+const otherOf = d => d.users.find(x => x !== uid);
+const getUser = async id => people_[id] || (people_[id] = (await db.doc('users/' + id).get()).data() || {name: 'مستخدم', username: ''});
+function note(text) {
+  $('note').textContent = text; $('note').hidden = false;
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => $('note').hidden = true, 2500);
+}
+function card(box, user, ...buttons) {
+  const row = document.createElement('div'), img = document.createElement('img'), name = document.createElement('span');
+  row.className = 'friend'; img.src = user.photo || AVATAR; img.alt = '';
+  name.textContent = user.name + (user.username ? ' @' + user.username : '');
+  row.append(img, name);
+  buttons.forEach(([text, action]) => {
+    const b = document.createElement('button');
+    b.textContent = text; b.onclick = action; row.append(b);
+  });
+  box.append(row);
+}
+function startSocial() {
+  if (social) return;
+  social = true;
+  db.doc('emails/' + auth.currentUser.email).set({uid}).catch(() => {});
+  let first = true;
+  db.collection('friends').where('users', 'array-contains', uid).onSnapshot(async s => {
+    links = s.docs;
+    const fresh = first ? [] : s.docChanges();
+    first = false;
+    for (const c of fresh) {
+      const d = c.doc.data(), who = await getUser(otherOf(d));
+      if (c.type === 'added' && d.status === 'pending' && d.from !== uid) note('👋 طلب صداقة من ' + who.name);
+      if (c.type === 'modified' && d.lastBy && d.lastBy !== uid && c.doc.id !== openId) note('💬 رسالة من ' + who.name);
+      if (c.type === 'modified' && d.status === 'accepted' && d.from === uid && !d.lastBy) note('✅ ' + who.name + ' قبل طلبك');
+      if (c.type === 'removed' && c.doc.id === openId) closeChat();
+    }
+    drawFriends();
+  }, fail);
+}
+let drawing = 0;
+async function drawFriends() {
+  const turn = ++drawing;
+  const items = await Promise.all(links.map(async doc => ({doc, d: doc.data(), who: await getUser(otherOf(doc.data()))})));
+  if (turn !== drawing) return;
+  $('requests').textContent = $('friends').textContent = '';
+  let waiting = 0;
+  items.forEach(({doc, d, who}) => {
+    if (d.status === 'accepted') card($('friends'), who, ['💬', () => openChat(doc.id, who)]);
+    else if (d.from === uid) card($('requests'), who, ['إلغاء', () => doc.ref.delete().catch(fail)]);
+    else {
+      waiting++;
+      card($('requests'), who,
+        ['قبول', () => doc.ref.update({status: 'accepted'}).catch(fail)],
+        ['رفض', () => doc.ref.delete().catch(fail)]);
+    }
+  });
+  $('goComm').textContent = '💬 التواصل' + (waiting ? ' (' + waiting + ')' : '');
+}
+$('search').onclick = async () => {
+  const q = $('query').value.trim().toLowerCase().replace(/^@/, '');
+  if (!q || q.includes('/')) return;
+  $('result').textContent = '';
+  try {
+    const hit = await db.doc((q.includes('@') ? 'emails/' : 'usernames/') + q).get();
+    if (!hit.exists) return note('ما لقينا حدا');
+    const other = hit.data().uid;
+    if (other === uid) return note('هاد إنت 🙂');
+    const who = await getUser(other), id = pairOf(other);
+    card($('result'), who, ['➕ إضافة', async () => {
+      if (links.some(l => l.id === id)) return note('في طلب أو صداقة من قبل');
+      try {
+        await db.doc('friends/' + id).set({users: [uid, other].sort(), from: uid, status: 'pending'});
+        $('result').textContent = ''; note('انبعت الطلب');
+      } catch (e) { fail(e); }
+    }]);
+  } catch (e) { fail(e); }
+};
+function openChat(id, who) {
+  openId = id;
+  $('peer').textContent = who.name;
+  $('dm').textContent = '';
+  show('chatpage');
+  if (stopDm) stopDm();
+  stopDm = db.collection('friends/' + id + '/m').orderBy('at').limitToLast(100).onSnapshot(s => {
+    s.docChanges().forEach(c => {
+      if (c.type !== 'added') return;
+      const m = c.doc.data(), p = document.createElement('p');
+      p.textContent = m.text;
+      if (m.from === uid) p.className = 'mine';
+      $('dm').append(p);
+    });
+    $('dm').scrollTop = $('dm').scrollHeight;
+  }, fail);
+}
+function closeChat() {
+  if (stopDm) stopDm();
+  stopDm = null; openId = null;
+  show('comm');
+}
+$('closechat').onclick = closeChat;
+$('unfriend').onclick = () => {
+  if (!confirm('بدك تحذف الصديق؟')) return;
+  const id = openId;
+  closeChat();
+  db.doc('friends/' + id).delete().catch(fail);
+};
+$('dmsend').onclick = async () => {
+  const text = $('dmtext').value.trim(), id = openId;
+  if (!text || !id) return;
+  $('dmtext').value = '';
+  try {
+    await db.collection('friends/' + id + '/m').add({from: uid, text, at: Date.now()});
+    await db.doc('friends/' + id).update({lastBy: uid, lastAt: Date.now()});
+  } catch (e) { fail(e); }
+};
+$('dmtext').onkeydown = e => { if (e.key === 'Enter') $('dmsend').click(); };
 
 function editProfile() {
   photo = profile ? profile.photo : '';
