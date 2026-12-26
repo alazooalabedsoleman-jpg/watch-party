@@ -3,120 +3,246 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>سهرة سوا</title>
+<meta name="theme-color" content="#0f1230">
+<title>شاهد مع قمر</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#1d1530;--panel:#2b2145;--text:#f6f1ff;--accent:#ffc857}
+:root{--bg:#0f1230;--card:#1b1f45;--line:#333970;--text:#eef0ff;--moon:#ffe08a}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
-section{padding:12px;display:flex;flex-direction:column;gap:10px}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font-family:Cairo,sans-serif}
 [hidden]{display:none!important}
-input,button{font:inherit;border:0;border-radius:10px;padding:12px}
-input{background:var(--panel);color:var(--text);min-width:0}
-button{background:var(--accent);color:var(--bg);font-weight:700}
-#room{flex:1;min-height:0;padding:0;gap:6px}
-#screen{aspect-ratio:16/9;width:100%;background:#000;position:relative;overflow:hidden}
-#screen iframe,#screen video{width:100%;height:100%}
-.row{display:flex;gap:6px;padding:0 8px}
-.row input{flex:1}
-#chat{flex:1;overflow:auto;padding:0 12px}
-#chat p{margin:6px 0;overflow-wrap:anywhere}
-#chat b{color:var(--accent)}
-.fly{position:absolute;bottom:0;font-size:2.4rem;pointer-events:none;animation:up 2.5s forwards}
-@keyframes up{to{transform:translateY(-200px);opacity:0}}
+input,button{font:inherit;border-radius:14px;padding:10px 14px;border:1px solid var(--line);background:var(--card);color:var(--text);min-width:0}
+.main{background:var(--moon);color:var(--bg);border:0;font-weight:700}
+#home{margin:auto;width:100%;max-width:420px;padding:20px;display:flex;flex-direction:column;gap:12px;text-align:center}
+.moon{width:96px;height:96px;margin:auto;border-radius:50%;box-shadow:-24px 14px 0 0 var(--moon);transform:translate(20px,-10px)}
+h1{margin:0;font-weight:900;color:var(--moon)}
+#room{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:6px;padding:0 10px;align-items:center;flex-wrap:wrap}
+.row .grow{flex:1}
+#stage{position:relative;background:#000;aspect-ratio:16/9;display:flex;flex-direction:column;justify-content:center;overflow:hidden;flex:none}
+video{width:100%;height:100%;object-fit:contain}
+#bar{position:absolute;bottom:0;inset-inline:0;display:flex;gap:6px;align-items:center;padding:6px;background:#000a;direction:ltr}
+#bar button{padding:4px 10px}
+#seek{flex:1;min-width:0;padding:0;accent-color:var(--moon)}
+#stage:fullscreen{aspect-ratio:auto}
+#chat{flex:1;overflow:auto;padding:0 10px;min-height:60px}
+#chat p{background:var(--card);border-radius:14px;padding:6px 12px;margin:6px 0;width:fit-content;max-width:100%;overflow-wrap:anywhere}
+#chat b{color:var(--moon)}
+.fly{position:absolute;bottom:40px;font-size:2.4rem;animation:up 2.5s forwards;pointer-events:none}
+@keyframes up{to{transform:translateY(-150px);opacity:0}}
 </style>
 </head>
 <body>
-<section id="login">
-  <h1>سهرة سوا 🎬</h1>
-  <input id="name" placeholder="اسمك">
-  <input id="email" type="email" placeholder="الإيميل">
-  <input id="pass" type="password" placeholder="كلمة السر (6 أحرف على الأقل)">
-  <button id="signin">دخول</button>
-  <button id="signup">حساب جديد</button>
-</section>
-
-<section id="lobby" hidden>
-  <button id="create">اعمل غرفة جديدة</button>
-  <input id="code" placeholder="رمز الغرفة">
-  <button id="join">فوت عالغرفة</button>
+<section id="home">
+  <div class="moon"></div>
+  <h1>شاهد مع قمر</h1>
+  <input id="name" placeholder="اسمك" maxlength="30">
+  <button class="main" id="create">أنشئ غرفة (هوست)</button>
+  <input id="code" placeholder="رمز الدعوة أو رابط الغرفة">
+  <button id="join">ادخل كمشاهد</button>
 </section>
 
 <section id="room" hidden>
-  <div id="screen"><div id="player"></div><video id="live" controls playsinline hidden style="position:absolute;inset:0"></video></div>
-  <div class="row"><label for="file">📁 بث فيلم من موبايلي</label><input id="file" type="file" accept="video/*"></div>
-  <div class="row"><span id="label"></span><button id="sync">زامن</button></div>
-  <div class="row"><input id="link" placeholder="رابط يوتيوب"><button id="load">شغّل</button></div>
+  <div class="row" style="padding-top:8px"><b class="grow" id="label"></b><button id="invite">انسخ رابط الدعوة</button></div>
+  <div id="stage">
+    <video id="video" playsinline></video>
+    <div id="bar">
+      <button id="play">⏯</button><button id="back">-10</button>
+      <input id="seek" type="range" min="0" max="1000" value="0">
+      <button id="fwd">+10</button><button id="full">⛶</button>
+    </div>
+  </div>
+  <div class="row"><input id="file" type="file" accept="video/*" class="grow" hidden><button id="sound" hidden>🔊 شغّل الصوت والصورة</button></div>
+  <div class="row" id="people"></div>
   <div class="row" id="reacts"><button>❤️</button><button>😂</button><button>😮</button><button>😢</button><button>👏</button></div>
   <div id="chat"></div>
-  <div class="row" style="padding-bottom:8px"><input id="msg" placeholder="اكتب رسالة"><button id="send">إرسال</button></div>
+  <div class="row" style="padding-bottom:8px"><input id="msg" class="grow" placeholder="اكتب رسالة"><button class="main" id="send">إرسال</button></div>
 </section>
 
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 firebase.initializeApp({
   apiKey: "AIzaSyCT6I0pLCNafbeC7aofyMSgqtaB-UVqJ8M",
   authDomain: "watch-party-bf8c7.firebaseapp.com",
   projectId: "watch-party-bf8c7",
-  storageBucket: "watch-party-bf8c7.firebasestorage.app",
-  messagingSenderId: "761913340071",
   appId: "1:761913340071:web:4a5fc99760b3cc47a3ab82"
 });
 const auth = firebase.auth(), db = firebase.firestore();
 const $ = id => document.getElementById(id);
-const show = id => ['login','lobby','room'].forEach(s => $(s).hidden = s !== id);
+const v = $('video');
 const fail = e => alert('صار خطأ: ' + e.message);
-let ref, player, ready = false, state = {}, quietUntil = 0;
+const ice = {iceServers: [{urls: 'stun:stun.l.google.com:19302'}]};
+let ref, uid, myName, host = false, can = false, stream = null, state = {}, lastOffer = '';
+const peers = {};
+$('name').value = localStorage.getItem('name') || '';
+$('code').value = new URLSearchParams(location.search).get('r') || '';
 
-$('signin').onclick = () => auth.signInWithEmailAndPassword($('email').value.trim(), $('pass').value).catch(fail);
-$('signup').onclick = async () => {
-  try {
-    const c = await auth.createUserWithEmailAndPassword($('email').value.trim(), $('pass').value);
-    await c.user.updateProfile({displayName: $('name').value.trim() || 'صديق'});
-  } catch (e) { fail(e); }
-};
-auth.onAuthStateChanged(u => { if (u && !ref) show('lobby'); });
-
+async function signIn() {
+  myName = $('name').value.trim();
+  if (!myName) throw new Error('اكتب اسمك أولاً');
+  localStorage.setItem('name', myName);
+  await new Promise(done => { const off = auth.onAuthStateChanged(() => { off(); done(); }); });
+  uid = (auth.currentUser || (await auth.signInAnonymously()).user).uid;
+}
 $('create').onclick = async () => {
-  const code = Math.random().toString(36).slice(2, 10);
-  try { await db.doc('rooms/' + code).set({videoId: '', playing: false, time: 0, at: Date.now()}); enter(code); }
-  catch (e) { fail(e); }
+  try {
+    await signIn();
+    const code = Math.random().toString(36).slice(2, 10);
+    await db.doc('rooms/' + code).set({host: uid, time: 0, dur: 0, playing: false, at: Date.now()});
+    await enter(code);
+  } catch (e) { fail(e); }
 };
 $('join').onclick = async () => {
-  const code = $('code').value.trim().toLowerCase();
-  if (!code) return;
   try {
-    if ((await db.doc('rooms/' + code).get()).exists) enter(code);
-    else alert('ما في غرفة بهالرمز');
+    await signIn();
+    const raw = $('code').value.trim();
+    const code = (raw.includes('r=') ? raw.split('r=')[1] : raw).toLowerCase();
+    if (!code) throw new Error('اكتب رمز الدعوة');
+    await enter(code);
   } catch (e) { fail(e); }
 };
 
-function enter(code) {
+async function enter(code) {
   ref = db.doc('rooms/' + code);
-  show('room');
-  $('label').textContent = 'رمز الغرفة: ' + code;
-  player = new YT.Player('player', {
-    playerVars: {playsinline: 1},
-    events: {
-      onReady: () => { ready = true; apply(); },
-      onStateChange: e => {
-        if (Date.now() < quietUntil || (e.data !== 1 && e.data !== 2)) return;
-        ref.update({playing: e.data === 1, time: player.getCurrentTime(), at: Date.now()}).catch(fail);
+  const snap = await ref.get();
+  if (!snap.exists || !snap.data().host) throw new Error('ما في غرفة بهالرمز');
+  host = snap.data().host === uid;
+  history.replaceState(null, '', '?r=' + code);
+  $('home').hidden = true; $('room').hidden = false;
+  $('label').textContent = (host ? '👑 ' : '🌙 ') + myName + ' | ' + code;
+  $('file').hidden = !host; $('sound').hidden = host;
+  controls();
+  ref.onSnapshot(s => state = s.data(), fail);
+  if (host) watchViewers(); else await joinAsViewer();
+  chat();
+}
+function controls() {
+  ['play', 'back', 'fwd', 'seek'].forEach(i => $(i).disabled = !(host || can));
+}
+
+function watchViewers() {
+  ref.collection('peers').onSnapshot(s => {
+    s.docChanges().forEach(async c => {
+      const id = c.doc.id, d = c.doc.data();
+      let p = peers[id];
+      if (!p) {
+        p = peers[id] = {cmd: d.cmd && d.cmd.n};
+        p.chip = document.createElement('button');
+        p.chip.onclick = () => ref.collection('peers').doc(id).update({can: !p.can}).catch(fail);
+        $('people').append(p.chip);
       }
-    }
-  });
-  ref.onSnapshot(s => {
-    state = s.data();
-    if (!s.metadata.hasPendingWrites) { apply(); rtc().catch(fail); }
+      p.can = !!d.can;
+      p.chip.textContent = d.name + (p.can ? ' 🎮 معه تحكم' : ' ➕ أعطه التحكم');
+      if (p.join !== d.join) { p.join = d.join; await connect(id); }
+      if (p.pc && d.answer && d.answer.id === p.offer && p.pc.signalingState === 'have-local-offer')
+        await p.pc.setRemoteDescription({type: 'answer', sdp: d.answer.sdp}).catch(fail);
+      if (d.cmd && d.cmd.n !== p.cmd) {
+        p.cmd = d.cmd.n;
+        if (p.can) run(d.cmd.type, d.cmd.value);
+      }
+    });
   }, fail);
+}
+const gathered = pc => new Promise(done => {
+  if (pc.iceGatheringState === 'complete') return done();
+  pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && done());
+  setTimeout(done, 4000);
+});
+async function connect(id) {
+  if (!stream) return;
+  const p = peers[id];
+  if (p.pc) p.pc.close();
+  const pc = p.pc = new RTCPeerConnection(ice);
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  await pc.setLocalDescription(await pc.createOffer());
+  await gathered(pc);
+  p.offer = Date.now() + '-' + id;
+  await ref.collection('peers').doc(id).update({offer: {id: p.offer, sdp: pc.localDescription.sdp}});
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  try {
+    v.src = URL.createObjectURL(f);
+    await v.play();
+    stream = v.captureStream();
+    await new Promise(r => setTimeout(r, 800));
+    for (const id in peers) await connect(id);
+    publish();
+  } catch (e) { fail(e); }
+};
+function publish() {
+  if (host && ref) ref.update({time: v.currentTime || 0, dur: v.duration || 0, playing: !v.paused, at: Date.now()}).catch(() => {});
+}
+['play', 'pause', 'seeked'].forEach(e => v.addEventListener(e, publish));
+setInterval(() => { if (host && stream && !v.paused) publish(); }, 5000);
+
+async function joinAsViewer() {
+  const me = ref.collection('peers').doc(uid);
+  await me.set({name: myName, join: Date.now(), can: false});
+  let pc;
+  me.onSnapshot(async s => {
+    const d = s.data();
+    can = !!d.can; controls();
+    if (!d.offer || d.offer.id === lastOffer) return;
+    lastOffer = d.offer.id;
+    try {
+      if (pc) pc.close();
+      pc = new RTCPeerConnection(ice);
+      pc.ontrack = e => { v.srcObject = e.streams[0]; v.play().catch(() => {}); };
+      await pc.setRemoteDescription({type: 'offer', sdp: d.offer.sdp});
+      await pc.setLocalDescription(await pc.createAnswer());
+      await gathered(pc);
+      await me.update({answer: {id: d.offer.id, sdp: pc.localDescription.sdp}});
+    } catch (e) { fail(e); }
+  }, fail);
+}
+$('sound').onclick = () => { v.muted = false; v.play().catch(() => {}); };
+
+function run(type, value) {
+  if (!stream) return;
+  if (type === 'toggle') v.paused ? v.play() : v.pause();
+  if (type === 'skip') v.currentTime += value;
+  if (type === 'seek') v.currentTime = value * v.duration;
+}
+function act(type, value = 0) {
+  if (host) run(type, value);
+  else if (can) ref.collection('peers').doc(uid).update({cmd: {type, value, n: Date.now()}}).catch(fail);
+}
+$('play').onclick = () => act('toggle');
+$('back').onclick = () => act('skip', -10);
+$('fwd').onclick = () => act('skip', 10);
+$('seek').onchange = () => act('seek', $('seek').value / 1000);
+setInterval(() => {
+  const dur = host ? v.duration : state.dur;
+  const t = host ? v.currentTime : state.time + (state.playing ? (Date.now() - state.at) / 1000 : 0);
+  if (dur && document.activeElement !== $('seek')) $('seek').value = t / dur * 1000;
+}, 1000);
+$('full').onclick = async () => {
+  try {
+    if (document.fullscreenElement) return await document.exitFullscreen();
+    await $('stage').requestFullscreen();
+    await screen.orientation.lock('landscape');
+  } catch (e) {}
+};
+$('invite').onclick = () => navigator.clipboard.writeText(location.href).then(() => $('invite').textContent = 'انتسخ ✓', () => prompt('انسخ الرابط', location.href));
+
+function chat() {
   let first = true;
   ref.collection('m').orderBy('at').limitToLast(50).onSnapshot(s => {
     s.docChanges().forEach(c => {
       if (c.type !== 'added') return;
       const m = c.doc.data();
-      if (m.react) { if (!first) fly(m.text); return; }
+      if (m.react) {
+        if (first) return;
+        const e = document.createElement('span');
+        e.className = 'fly'; e.textContent = m.text; e.style.left = Math.random() * 80 + '%';
+        $('stage').append(e);
+        setTimeout(() => e.remove(), 2500);
+        return;
+      }
       const p = document.createElement('p'), b = document.createElement('b');
       b.textContent = m.name + ': ';
       p.append(b, m.text);
@@ -126,103 +252,10 @@ function enter(code) {
     first = false;
   }, fail);
 }
-
-function apply() {
-  if (!ready || !state.videoId) return;
-  quietUntil = Date.now() + 1500;
-  const t = state.time + (state.playing ? (Date.now() - state.at) / 1000 : 0);
-  if (player.getVideoData().video_id !== state.videoId) {
-    player[state.playing ? 'loadVideoById' : 'cueVideoById'](state.videoId, t);
-    return;
-  }
-  if (Math.abs(player.getCurrentTime() - t) > 2) player.seekTo(t, true);
-  state.playing ? player.playVideo() : player.pauseVideo();
-}
-$('sync').onclick = () => $('live').hidden ? apply() : $('live').play();
-
-$('load').onclick = () => {
-  const m = $('link').value.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
-  if (!m) return alert('الرابط مو صحيح');
-  stopLive();
-  ref.update({videoId: m[1], playing: false, time: 0, at: Date.now(), offer: null, answer: null}).then(apply).catch(fail);
-  $('link').value = '';
-};
-
-const post = (text, react) => ref.collection('m').add({name: auth.currentUser.displayName || 'صديق', text, react, at: Date.now()}).catch(fail);
-$('send').onclick = () => {
-  const t = $('msg').value.trim();
-  if (t) post(t, false);
-  $('msg').value = '';
-};
+const post = (text, react) => ref.collection('m').add({name: myName, text, react, at: Date.now()}).catch(fail);
+$('send').onclick = () => { const t = $('msg').value.trim(); if (t) post(t, false); $('msg').value = ''; };
 $('msg').onkeydown = e => { if (e.key === 'Enter') $('send').click(); };
 $('reacts').onclick = e => { if (e.target.tagName === 'BUTTON') post(e.target.textContent, true); };
-
-let pc, offerId, hosting = false;
-function newPeer() {
-  if (pc) pc.close();
-  pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
-  return pc;
-}
-const gathered = p => new Promise(done => {
-  if (p.iceGatheringState === 'complete') return done();
-  p.addEventListener('icegatheringstatechange', () => p.iceGatheringState === 'complete' && done());
-  setTimeout(done, 4000);
-});
-function stopLive() {
-  if (pc) pc.close();
-  pc = null; hosting = false;
-  const v = $('live');
-  v.pause(); v.srcObject = null; v.removeAttribute('src'); v.hidden = true;
-}
-$('file').onchange = async () => {
-  const f = $('file').files[0];
-  if (!f) return;
-  try {
-    stopLive();
-    hosting = true;
-    if (ready) player.stopVideo();
-    const v = $('live');
-    v.hidden = false;
-    v.src = URL.createObjectURL(f);
-    await v.play();
-    const stream = v.captureStream();
-    if (!stream.getTracks().length) await new Promise(r => setTimeout(r, 1000));
-    const p = newPeer();
-    stream.getTracks().forEach(t => p.addTrack(t, stream));
-    await p.setLocalDescription(await p.createOffer());
-    await gathered(p);
-    offerId = String(Date.now());
-    await ref.update({videoId: '', offer: {id: offerId, sdp: p.localDescription.sdp, by: auth.currentUser.uid}, answer: null});
-  } catch (e) { fail(e); }
-};
-async function rtc() {
-  const o = state.offer, a = state.answer;
-  if (!o) { if (!hosting && !$('live').hidden) stopLive(); return; }
-  if (hosting) {
-    if (a && a.id === offerId && pc.signalingState === 'have-local-offer')
-      await pc.setRemoteDescription({type: 'answer', sdp: a.sdp});
-    return;
-  }
-  if (o.by === auth.currentUser.uid || o.id === offerId) return;
-  offerId = o.id;
-  const p = newPeer(), v = $('live');
-  v.hidden = false;
-  if (ready) player.stopVideo();
-  p.ontrack = e => { v.srcObject = e.streams[0]; v.play().catch(() => {}); };
-  await p.setRemoteDescription({type: 'offer', sdp: o.sdp});
-  await p.setLocalDescription(await p.createAnswer());
-  await gathered(p);
-  await ref.update({answer: {id: o.id, sdp: p.localDescription.sdp}});
-}
-
-function fly(emoji) {
-  const s = document.createElement('span');
-  s.className = 'fly';
-  s.textContent = emoji;
-  s.style.left = Math.random() * 80 + '%';
-  $('screen').append(s);
-  setTimeout(() => s.remove(), 2500);
-}
 </script>
 </body>
 </html>
