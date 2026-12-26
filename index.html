@@ -15,7 +15,7 @@ input{background:var(--panel);color:var(--text);min-width:0}
 button{background:var(--accent);color:var(--bg);font-weight:700}
 #room{flex:1;min-height:0;padding:0;gap:6px}
 #screen{aspect-ratio:16/9;width:100%;background:#000;position:relative;overflow:hidden}
-#screen iframe{width:100%;height:100%}
+#screen iframe,#screen video{width:100%;height:100%}
 .row{display:flex;gap:6px;padding:0 8px}
 .row input{flex:1}
 #chat{flex:1;overflow:auto;padding:0 12px}
@@ -42,7 +42,8 @@ button{background:var(--accent);color:var(--bg);font-weight:700}
 </section>
 
 <section id="room" hidden>
-  <div id="screen"><div id="player"></div></div>
+  <div id="screen"><div id="player"></div><video id="live" controls playsinline hidden style="position:absolute;inset:0"></video></div>
+  <div class="row"><label for="file">📁 بث فيلم من موبايلي</label><input id="file" type="file" accept="video/*"></div>
   <div class="row"><span id="label"></span><button id="sync">زامن</button></div>
   <div class="row"><input id="link" placeholder="رابط يوتيوب"><button id="load">شغّل</button></div>
   <div class="row" id="reacts"><button>❤️</button><button>😂</button><button>😮</button><button>😢</button><button>👏</button></div>
@@ -108,7 +109,7 @@ function enter(code) {
   });
   ref.onSnapshot(s => {
     state = s.data();
-    if (!s.metadata.hasPendingWrites) apply();
+    if (!s.metadata.hasPendingWrites) { apply(); rtc().catch(fail); }
   }, fail);
   let first = true;
   ref.collection('m').orderBy('at').limitToLast(50).onSnapshot(s => {
@@ -137,12 +138,13 @@ function apply() {
   if (Math.abs(player.getCurrentTime() - t) > 2) player.seekTo(t, true);
   state.playing ? player.playVideo() : player.pauseVideo();
 }
-$('sync').onclick = apply;
+$('sync').onclick = () => $('live').hidden ? apply() : $('live').play();
 
 $('load').onclick = () => {
   const m = $('link').value.match(/(?:v=|youtu\.be\/|shorts\/|live\/|embed\/)([\w-]{11})/);
   if (!m) return alert('الرابط مو صحيح');
-  ref.update({videoId: m[1], playing: false, time: 0, at: Date.now()}).then(apply).catch(fail);
+  stopLive();
+  ref.update({videoId: m[1], playing: false, time: 0, at: Date.now(), offer: null, answer: null}).then(apply).catch(fail);
   $('link').value = '';
 };
 
@@ -154,6 +156,64 @@ $('send').onclick = () => {
 };
 $('msg').onkeydown = e => { if (e.key === 'Enter') $('send').click(); };
 $('reacts').onclick = e => { if (e.target.tagName === 'BUTTON') post(e.target.textContent, true); };
+
+let pc, offerId, hosting = false;
+function newPeer() {
+  if (pc) pc.close();
+  pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
+  return pc;
+}
+const gathered = p => new Promise(done => {
+  if (p.iceGatheringState === 'complete') return done();
+  p.addEventListener('icegatheringstatechange', () => p.iceGatheringState === 'complete' && done());
+  setTimeout(done, 4000);
+});
+function stopLive() {
+  if (pc) pc.close();
+  pc = null; hosting = false;
+  const v = $('live');
+  v.pause(); v.srcObject = null; v.removeAttribute('src'); v.hidden = true;
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  if (!f) return;
+  try {
+    stopLive();
+    hosting = true;
+    if (ready) player.stopVideo();
+    const v = $('live');
+    v.hidden = false;
+    v.src = URL.createObjectURL(f);
+    await v.play();
+    const stream = v.captureStream();
+    if (!stream.getTracks().length) await new Promise(r => setTimeout(r, 1000));
+    const p = newPeer();
+    stream.getTracks().forEach(t => p.addTrack(t, stream));
+    await p.setLocalDescription(await p.createOffer());
+    await gathered(p);
+    offerId = String(Date.now());
+    await ref.update({videoId: '', offer: {id: offerId, sdp: p.localDescription.sdp, by: auth.currentUser.uid}, answer: null});
+  } catch (e) { fail(e); }
+};
+async function rtc() {
+  const o = state.offer, a = state.answer;
+  if (!o) { if (!hosting && !$('live').hidden) stopLive(); return; }
+  if (hosting) {
+    if (a && a.id === offerId && pc.signalingState === 'have-local-offer')
+      await pc.setRemoteDescription({type: 'answer', sdp: a.sdp});
+    return;
+  }
+  if (o.by === auth.currentUser.uid || o.id === offerId) return;
+  offerId = o.id;
+  const p = newPeer(), v = $('live');
+  v.hidden = false;
+  if (ready) player.stopVideo();
+  p.ontrack = e => { v.srcObject = e.streams[0]; v.play().catch(() => {}); };
+  await p.setRemoteDescription({type: 'offer', sdp: o.sdp});
+  await p.setLocalDescription(await p.createAnswer());
+  await gathered(p);
+  await ref.update({answer: {id: o.id, sdp: p.localDescription.sdp}});
+}
 
 function fly(emoji) {
   const s = document.createElement('span');
