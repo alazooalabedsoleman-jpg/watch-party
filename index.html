@@ -129,6 +129,10 @@ video{width:100%;height:100%;object-fit:contain}
     <button id="invite">انسخ رابط الدعوة</button>
     <button id="lock" hidden></button>
     <button id="cd" hidden>⏱ عد تنازلي</button>
+    <label id="qbox" hidden>📶 الجودة
+      <select id="quality" style="font:inherit;background:var(--bg);color:var(--text);border-radius:10px;padding:6px">
+        <option value="high">عالية</option><option value="mid">متوسطة</option><option value="low">نت ضعيف</option><option value="vlow">ضعيف جداً</option>
+      </select></label>
     <b id="invitetitle" hidden>دعوة أصدقاء</b>
     <div id="invites"></div>
     <button id="leave">🚪 خروج من الغرفة</button>
@@ -465,6 +469,8 @@ async function enter(code) {
   $('label').textContent = (host ? '👑 ' : '🌙 ') + myName;
   $('roomcode').textContent = code;
   $('pick').hidden = $('change').hidden = $('lock').hidden = $('cd').hidden = !host; $('sound').hidden = host;
+  $('qbox').hidden = host;
+  $('quality').value = 'high';
   controls();
   let lastCount;
   ref.onSnapshot(s => {
@@ -511,6 +517,8 @@ function watchViewers() {
       if (p.join !== d.join) { p.join = d.join; await connect(id); }
       if (p.pc && d.answer && d.answer.id === p.offer && p.pc.signalingState === 'have-local-offer')
         await p.pc.setRemoteDescription({type: 'answer', sdp: d.answer.sdp}).catch(fail);
+      p.q = d.q || 'high';
+      await applyQuality(p);
       if (d.cmd && d.cmd.n !== p.cmd) {
         p.cmd = d.cmd.n;
         if (p.can) run(d.cmd.type, d.cmd.value);
@@ -518,6 +526,25 @@ function watchViewers() {
     });
   }, fail);
 }
+const QUALITY = {high: [1, 2500000], mid: [1.5, 900000], low: [3, 300000], vlow: [4, 150000]};
+async function applyQuality(p) {
+  if (!p.pc || p.pc.signalingState !== 'stable') return;
+  const sender = p.pc.getSenders().find(x => x.track && x.track.kind === 'video');
+  if (!sender) return;
+  const params = sender.getParameters();
+  if (!params.encodings || !params.encodings.length) return;
+  const [scale, bitrate] = QUALITY[p.q] || QUALITY.high;
+  params.encodings[0].scaleResolutionDownBy = scale;
+  params.encodings[0].maxBitrate = bitrate;
+  params.degradationPreference = 'maintain-framerate';
+  await sender.setParameters(params).catch(() => {});
+}
+let receivers = [];
+function setBuffer() {
+  const ms = $('quality').value === 'high' ? 1000 : 4000;
+  receivers.forEach(r => { try { r.jitterBufferTarget = ms; } catch (e) {} });
+}
+$('quality').onchange = () => setBuffer() || ref.collection('peers').doc(uid).update({q: $('quality').value}).catch(fail);
 const gathered = pc => new Promise(done => {
   if (pc.iceGatheringState === 'complete') return done();
   pc.addEventListener('icegatheringstatechange', () => pc.iceGatheringState === 'complete' && done());
@@ -571,8 +598,9 @@ async function joinAsViewer() {
     lastOffer = d.offer.id;
     try {
       if (pc) pc.close();
+      receivers = [];
       pc = new RTCPeerConnection(ice);
-      pc.ontrack = e => { v.srcObject = e.streams[0]; v.play().catch(() => {}); };
+      pc.ontrack = e => { receivers.push(e.receiver); setBuffer(); v.srcObject = e.streams[0]; v.play().catch(() => {}); };
       await pc.setRemoteDescription({type: 'offer', sdp: d.offer.sdp});
       await pc.setLocalDescription(await pc.createAnswer());
       await gathered(pc);
